@@ -35,6 +35,7 @@ import com.medut.generic.phone.CallSnapshot
 import com.medut.generic.phone.CallState
 import com.medut.generic.phone.MainActivity
 import com.medut.generic.phone.R
+import com.medut.generic.phone.engine.Numbers
 import com.medut.generic.phone.engine.PhoneEngine
 
 /**
@@ -79,7 +80,10 @@ internal class Ink(val dark: Boolean) {
 
 /** Two letters for an avatar: first and second name, or a number's last two digits. */
 internal fun initialsOf(s: String): String {
-    val parts = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // Brackets and marks around a word are skipped: "(Sales) Omar" is SO.
+    val parts = s.trim().split(Regex("\\s+"))
+        .map { p -> p.trimStart { !it.isLetterOrDigit() && it != '+' }.trimEnd { !it.isLetterOrDigit() } }
+        .filter { it.isNotEmpty() }
     if (parts.isEmpty()) return "?"
     val first = parts[0]
     if (first.firstOrNull()?.isLetter() != true) return first.takeLast(2)
@@ -354,8 +358,8 @@ class CallActivity : Activity() {
             inAvatar.text = initials(s.title)
             inAvatar.background = rings(avBg)
             inAvatar.setTextColor(avFg)
-            inName.text = s.title
-            inNumber.text = if (s.name.isNotBlank()) s.number else ""
+            inName.text = Numbers.ltrNumbers(s.title)
+            inNumber.text = if (s.name.isNotBlank()) Numbers.ltrNumbers(s.number) else ""
             inBusy.text = s.label("busy", "Busy")
             inMessage.text = s.label("message", "Message")
             inDecline.text = s.label("decline", "Decline")
@@ -368,7 +372,7 @@ class CallActivity : Activity() {
         avatar.text = initials(s.title)
         avatar.background = rings(avBg)
         avatar.setTextColor(avFg)
-        name.text = s.title
+        name.text = Numbers.ltrNumbers(s.title)
         updateTimer()
         // Calling / ringing / on hold, or a connection in trouble; otherwise the
         // number under a name until the call is answered.
@@ -377,7 +381,7 @@ class CallActivity : Activity() {
             s.startedAt <= 0 && s.name.isNotBlank() -> s.number
             else -> ""
         }
-        status.text = line
+        status.text = Numbers.ltrNumbers(line)
         status.setTextColor(when {
             s.phase == "held" -> ink.purple
             s.link != "ok" -> ink.fair
@@ -407,7 +411,7 @@ class CallActivity : Activity() {
         if (second != null) {
             secondPill.visibility = View.VISIBLE
             val sName = second["name"] as? String ?: ""
-            secondBase = second["text"] as? String ?: (sName + " · " + s.label("onHold", "On hold"))
+            secondBase = Numbers.ltrNumbers(second["text"] as? String ?: (sName + " · " + s.label("onHold", "On hold")))
             secondStartedAt = (second["startedAt"] as? Number)?.toLong() ?: 0L
             secondText.text = if (secondStartedAt > 0) "$secondBase · ${clock(secondStartedAt)}" else secondBase
             secondSwap.text = second["label"] as? String ?: s.label("swap", "Swap")
@@ -420,7 +424,7 @@ class CallActivity : Activity() {
         val waiting = s.waiting
         if (waiting != null) {
             val title = waiting["title"] as? String ?: ""
-            waitingTitle.text = title
+            waitingTitle.text = Numbers.ltrNumbers(title)
             waitingText.text = "${CallNotifications.INCOMING} " + (waiting["text"] as? String ?: s.label("callWaiting", "Call waiting"))
             waitingDecline.text = waiting["decline"] as? String ?: s.label("decline", "Decline")
             waitingEnd.text = waiting["endAnswer"] as? String ?: s.label("endAndAnswer", "End & answer")
@@ -442,7 +446,8 @@ class CallActivity : Activity() {
         }
         waitingCard.visibility = vis(waiting != null)
         // The avatar steps aside for the card, so the controls stay on screen.
-        avatar.visibility = vis(waiting == null)
+        avatarForWaiting = waiting != null
+        applyAvatar()
 
         val xfer = s.transfer
         if (xfer != null) {
@@ -984,6 +989,42 @@ class CallActivity : Activity() {
         call.addView(dockRow)
         call.addView(bottom)
         root.addView(call, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        call.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitAvatar() }
+    }
+
+    /** The avatar steps aside for the call-waiting card, and when there is no room for it. */
+    private var avatarForWaiting = false
+    private var avatarNoRoom = false
+
+    /**
+     * End ahead of the picture: when the caller and the controls cannot both
+     * fit (a small phone at a large font size, in a transfer with a second
+     * call), the avatar makes room first. Counted in whether shown or not,
+     * so hiding it cannot flip the answer back.
+     */
+    private fun fitAvatar() {
+        val room = call.height
+        if (room <= 0 || call.visibility != View.VISIBLE) return
+        var needed = call.paddingTop + call.paddingBottom
+        for (i in 0 until call.childCount) {
+            val c = call.getChildAt(i)
+            val lp = c.layoutParams as LinearLayout.LayoutParams
+            needed += when {
+                c === avatar -> lp.height + lp.topMargin + lp.bottomMargin
+                c.visibility == View.GONE || (lp.weight > 0f && lp.height == 0) -> 0 // spacers give way
+                else -> c.measuredHeight + lp.topMargin + lp.bottomMargin
+            }
+        }
+        val noRoom = needed > room
+        if (noRoom != avatarNoRoom) {
+            avatarNoRoom = noRoom
+            call.post { applyAvatar() } // not inside this layout pass
+        }
+    }
+
+    private fun applyAvatar() {
+        val show = !avatarForWaiting && !avatarNoRoom
+        if ((avatar.visibility == View.VISIBLE) != show) avatar.visibility = vis(show)
     }
 
     private fun buildKeypad() {
@@ -999,10 +1040,12 @@ class CallActivity : Activity() {
         }
         keypadDigits = text(34f).apply {
             layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(64))
+            textDirection = View.TEXT_DIRECTION_LTR
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.START
         }
-        val keys = GridLayout(this).apply { columnCount = 3 }
+        // 1 2 3 from the left in every language, as on any phone's keypad.
+        val keys = GridLayout(this).apply { columnCount = 3; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#").forEach { d ->
             keys.addView(text(28f, 500).apply {
                 this.text = d
@@ -1207,7 +1250,7 @@ class CallActivity : Activity() {
 
     /** Title, the matching Team list with presence, and the two ways to transfer. */
     private fun renderTransfer(s: CallSnapshot) {
-        transferTitle.text = s.label("transferWho", "Transfer {a}").replace("{a}", s.title)
+        transferTitle.text = s.label("transferWho", "Transfer {a}").replace("{a}", Numbers.ltrNumbers(s.title))
         transferMute.text = if (s.muted) s.label("unmute", "Unmute") else s.label("mute", "Mute")
         transferMute.background = pill(if (s.muted) ink.text else ink.fill, 18f)
         transferMute.setTextColor(if (s.muted) ink.ground else ink.text)
@@ -1219,8 +1262,8 @@ class CallActivity : Activity() {
         for ((n, ext) in matches) transferList.addView(targetRow(s, n, ext, selected = typed == ext))
         fun fill(option: LinearLayout, title: String, hint: String) {
             val texts = option.getChildAt(1) as LinearLayout
-            (texts.getChildAt(0) as TextView).text = title
-            (texts.getChildAt(1) as TextView).text = hint
+            (texts.getChildAt(0) as TextView).text = Numbers.ltrNumbers(title)
+            (texts.getChildAt(1) as TextView).text = Numbers.ltrNumbers(hint)
             option.isEnabled = typed.isNotEmpty()
             option.alpha = if (typed.isNotEmpty()) 1f else 0.5f
         }
@@ -1313,7 +1356,7 @@ class CallActivity : Activity() {
     }
 
     private fun renderKeypad(s: CallSnapshot) {
-        keypadTitle.text = if (addCallMode) "${s.label("addCallTitle", "Add call")} · ${s.title} ${s.label("onHold", "On hold")}" else ""
+        keypadTitle.text = if (addCallMode) "${s.label("addCallTitle", "Add call")} · ${Numbers.ltrNumbers(s.title)} ${s.label("onHold", "On hold")}" else ""
         keypadTitle.visibility = vis(addCallMode)
         keypadBack.visibility = if (addCallMode && dtmfTyped.isNotEmpty()) View.VISIBLE else View.INVISIBLE
         keypadEnd.visibility = vis(!addCallMode)

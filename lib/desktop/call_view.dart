@@ -1,16 +1,16 @@
 import 'dart:async';
 
-import 'package:easy_localization/easy_localization.dart';
+import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:medut/medut.dart' show AudioDevice;
-
-import '../core/providers.dart';
-import '../core/theme.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../ui/widgets.dart' show initials;
+import '../core/bidi.dart';
+import '../core/providers.dart';
+import '../core/theme.dart';
+import '../ui/widgets.dart' show NameText, initials;
 import 'desktop_shell.dart';
 import 'engine.dart';
 
@@ -280,7 +280,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  NameText(s.title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                   Text(line,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -326,8 +326,8 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('↙  ${s.s('account')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: ink.text2)),
               const SizedBox(height: 2),
-              Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              if (s.name.isNotEmpty) Text(s.number, style: TextStyle(fontSize: 13, color: ink.text2)),
+              NameText(s.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              if (s.name.isNotEmpty) Text(ltrNumbers(s.number), style: TextStyle(fontSize: 13, color: ink.text2)),
             ]),
           ),
         ]),
@@ -356,7 +356,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
               Text('↙  ${w['text'] ?? _l('callWaiting', 'Call waiting')}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: ink.good)),
               const SizedBox(height: 2),
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              NameText(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
             ]),
           ),
         ]),
@@ -441,9 +441,9 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
             const Spacer(),
             _rings(ink, s.title, bg, fg, 164),
             const SizedBox(height: 18),
-            Text(s.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+            Text(ltrNumbers(s.title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            if (s.name.isNotEmpty) Text(s.number, style: TextStyle(fontSize: 16, color: ink.text2)),
+            if (s.name.isNotEmpty) Text(ltrNumbers(s.number), style: TextStyle(fontSize: 16, color: ink.text2)),
             const Spacer(),
             Row(children: [
               Expanded(child: _quick(ink, _l('busy', 'Busy'), () => _act('busy'))),
@@ -509,7 +509,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(
                     // How long the other call has been on: "Sara · On hold · 01:23".
-                    child: Text(heldFor > 0 ? '${second['text'] ?? ''} · ${_clock(heldFor)}' : '${second['text'] ?? ''}',
+                    child: Text(ltrNumbers(heldFor > 0 ? '${second['text'] ?? ''} · ${_clock(heldFor)}' : '${second['text'] ?? ''}'),
                         maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
                   ),
@@ -523,7 +523,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
                 decoration: BoxDecoration(color: ink.pill, borderRadius: BorderRadius.circular(22)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text('${waiting['title'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  Text(ltrNumbers('${waiting['title'] ?? ''}'), maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 2),
                   Text('↙ ${waiting['text'] ?? _l('callWaiting', 'Call waiting')}',
@@ -537,7 +537,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
             if (waiting == null) _rings(ink, s.title, bg, fg, 148),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
-              child: Text(s.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+              child: Text(ltrNumbers(s.title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
             ),
             if (started > 0)
               Text(_clock(started),
@@ -670,12 +670,12 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(32, 24, 32, 24),
         child: Column(children: [
-          if (_addCall) _pillText(ink, '${_l('addCallTitle', 'Add call')} · ${s.title} ${_l('onHold', 'On hold')}'),
+          if (_addCall) _pillText(ink, '${_l('addCallTitle', 'Add call')} · ${ltrNumbers(s.title)} ${_l('onHold', 'On hold')}'),
           const Spacer(),
           SizedBox(
             height: 64,
             child: Center(
-              child: Text(_typed, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 34)),
+              child: Text(_typed, maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 34)),
             ),
           ),
           for (final row in const [
@@ -684,7 +684,8 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
             ['7', '8', '9'],
             ['*', '0', '#'],
           ])
-            Row(mainAxisSize: MainAxisSize.min, children: [for (final d in row) key(d)]),
+            // 1 2 3 from the left in every language.
+            Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [for (final d in row) key(d)]),
           const SizedBox(height: 16),
           SizedBox(
             width: 340,

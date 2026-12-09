@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
@@ -108,7 +109,7 @@ class _StatusPillState extends ConsumerState<StatusPill> {
                 child: Text(label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: color)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: captionSpacing(label, 0.3), color: color)),
               ),
               if (time.isNotEmpty) ...[
                 const SizedBox(width: 7),

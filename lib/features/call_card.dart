@@ -148,7 +148,7 @@ class _CallCardState extends State<_CallCard> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(call.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                    NameText(call.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
                     Text(_line(call),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

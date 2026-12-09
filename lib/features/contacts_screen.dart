@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
 import '../core/people.dart';
@@ -369,8 +370,7 @@ class _PersonRow extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Flexible(
-                  child: Text(title,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  child: NameText(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 ),
                 if (fromCalls) ...[
                   const SizedBox(width: 6),
@@ -384,7 +384,7 @@ class _PersonRow extends ConsumerWidget {
               ext
                   ? Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: name.isNotEmpty ? '$number · ' : '', style: TextStyle(color: t.text2)),
+                        TextSpan(text: name.isNotEmpty ? '${ltrNumbers(number)} · ' : '', style: TextStyle(color: t.text2)),
                         TextSpan(
                           text: presenceText(presence),
                           style: TextStyle(color: presenceColor(t, presence), fontWeight: FontWeight.w600),
@@ -394,7 +394,7 @@ class _PersonRow extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12.5),
                     )
-                  : Text(subtitle ?? number, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: t.text2)),
+                  : Text(ltrNumbers(subtitle ?? number), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: t.text2)),
             ]),
           ),
           if (ext)

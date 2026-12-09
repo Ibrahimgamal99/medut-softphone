@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/bidi.dart';
 import '../core/db.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -620,7 +621,8 @@ class _Keypad extends StatelessWidget {
     return LayoutBuilder(builder: (context, box) {
       final size = math.min((box.maxWidth - 48) / 3.76, MediaQuery.sizeOf(context).height * 0.092).clamp(54.0, 78.0);
       final gap = size * 0.38;
-      Widget row(List<Widget> cells) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      // 1 2 3 from the left in every language, as on any phone's keypad.
+      Widget row(List<Widget> cells) => Row(mainAxisAlignment: MainAxisAlignment.center, textDirection: ui.TextDirection.ltr, children: [
             for (var i = 0; i < cells.length; i++) ...[if (i > 0) SizedBox(width: gap), cells[i]],
           ]);
       return Padding(
@@ -796,8 +798,11 @@ class _MatchList extends ConsumerWidget {
   /// [text] with what was typed in colour, when it was looked up by name.
   Widget _words(BuildContext context, String text, TextStyle style) {
     final at = matchesByName(query) ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
-    if (at < 0 || at + query.length > text.length) return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    if (at < 0 || at + query.length > text.length) return NameText(text, style: style);
     final on = style.copyWith(color: context.t.accentText);
+    // A Latin name in an Arabic list is cut at its own end (see NameText).
+    final own = directionOf(text);
+    final line = Directionality.of(context);
     return Text.rich(
       TextSpan(children: [
         TextSpan(text: text.substring(0, at), style: style),
@@ -806,6 +811,8 @@ class _MatchList extends ConsumerWidget {
       ]),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+      textDirection: own,
+      textAlign: own == null || own == line ? null : (line == ui.TextDirection.rtl ? TextAlign.right : TextAlign.left),
     );
   }
 
@@ -816,7 +823,7 @@ class _MatchList extends ConsumerWidget {
     if (matchesByName(query)) return _words(context, number, base);
     final digitsOnly = number.replaceAll(RegExp(r'\D'), '');
     final start = digitsOnly.indexOf(query);
-    if (query.isEmpty || start < 0) return Text(number, style: base);
+    if (query.isEmpty || start < 0) return Text(number, style: base, textDirection: ui.TextDirection.ltr);
     // Map digit positions back onto the formatted number.
     final spans = <TextSpan>[];
     var d = 0;

@@ -202,7 +202,8 @@ final class CallViewController: UIViewController {
 
     account.text = s.account
     avatar.set(title: s.title, initials: initials(s.title))
-    nameLabel.text = s.title
+    nameLabel.text = Numbers.ltrNumbers(s.title)
+    qualityPill.setDirection(rtl: s.rtl)
     updateTimer()
     // Calling / ringing / on hold, or a connection in trouble; otherwise the
     // number under a name until the call is answered.
@@ -214,7 +215,7 @@ final class CallViewController: UIViewController {
     } else {
       line = ""
     }
-    statusLabel.text = line
+    statusLabel.text = Numbers.ltrNumbers(line)
     statusLabel.textColor = s.phase == "held" ? Ink.purple : s.link != "ok" ? Ink.fair : Ink.text2
     statusLabel.isHidden = line.isEmpty
 
@@ -245,8 +246,8 @@ final class CallViewController: UIViewController {
 
     if let second = s.second, s.transfer == nil {
       secondRow.isHidden = false
-      secondBase = second["text"] as? String
-        ?? "\(second["name"] as? String ?? "") · \(s.label("onHold", "On hold"))"
+      secondBase = Numbers.ltrNumbers(second["text"] as? String
+        ?? "\(second["name"] as? String ?? "") · \(s.label("onHold", "On hold"))")
       secondStartedAt = (second["startedAt"] as? NSNumber)?.doubleValue ?? 0
       secondText.text = secondStartedAt > 0 ? "\(secondBase) · \(clock(secondStartedAt))" : secondBase
       secondSwap.setTitle(second["label"] as? String ?? s.label("swap", "Swap"), for: .normal)
@@ -258,7 +259,7 @@ final class CallViewController: UIViewController {
 
     if let w = s.waiting {
       let title = w["title"] as? String ?? ""
-      waitingTitle.text = title
+      waitingTitle.text = Numbers.ltrNumbers(title)
       waitingText.text = "↙ " + (w["text"] as? String ?? s.label("callWaiting", "Call waiting"))
       waitingDecline.setTitle(w["decline"] as? String ?? s.label("decline", "Decline"), for: .normal)
       waitingEnd.setTitle(w["endAnswer"] as? String ?? s.label("endAndAnswer", "End & answer"), for: .normal)
@@ -277,7 +278,8 @@ final class CallViewController: UIViewController {
     }
     waitingCard.isHidden = s.waiting == nil
     // The avatar steps aside for the card, so the controls stay on screen.
-    avatar.isHidden = s.waiting != nil
+    avatarForWaiting = s.waiting != nil
+    applyAvatar()
 
     setDock("mute", s.muted ? "mic.slash.fill" : "mic.fill", s.label("mute", "Mute"), on: s.muted)
     let routeLabel = s.route == "bluetooth" ? s.label("bluetooth", "Bluetooth")
@@ -352,6 +354,40 @@ final class CallViewController: UIViewController {
     let fits = [waitingDecline, waitingEnd, waitingHold].allSatisfy { $0.intrinsicContentSize.width <= share }
     let axis: NSLayoutConstraint.Axis = fits ? .horizontal : .vertical
     if waitingChoices.axis != axis { waitingChoices.axis = axis }
+    fitAvatar()
+  }
+
+  /// The avatar steps aside for the call-waiting card (avatarForWaiting) and
+  /// when the screen has no room for it (avatarNoRoom).
+  private var avatarForWaiting = false
+  private var avatarNoRoom = false
+  private static let avatarSpace: CGFloat = 148 + 14
+
+  /// End ahead of the picture: when the caller and the controls cannot both
+  /// fit (an iPhone SE in a transfer, with a second call), the avatar makes
+  /// room first. Measured with the avatar counted in, so hiding it cannot
+  /// flip the answer back.
+  private func fitAvatar() {
+    let frame = view.safeAreaLayoutGuide.layoutFrame
+    let width = frame.width - 28
+    let room = frame.height - 18
+    guard width > 0, room > 0, !stack.isHidden else { return }
+    var needed = stack.systemLayoutSizeFitting(
+      CGSize(width: width, height: 0),
+      withHorizontalFittingPriority: .required,
+      verticalFittingPriority: .fittingSizeLevel
+    ).height
+    if avatar.isHidden { needed += Self.avatarSpace }
+    let noRoom = needed > room
+    if noRoom != avatarNoRoom {
+      avatarNoRoom = noRoom
+      applyAvatar()
+    }
+  }
+
+  private func applyAvatar() {
+    let hide = avatarForWaiting || avatarNoRoom
+    if avatar.isHidden != hide { avatar.isHidden = hide }
   }
 
   private func updateTimer() {
@@ -469,7 +505,7 @@ final class CallViewController: UIViewController {
   }
 
   private func renderKeypad(_ s: CallSnapshot) {
-    keypadTitle.text = "\(s.label("addCallTitle", "Add call")) · \(s.title) \(s.label("onHold", "On hold"))"
+    keypadTitle.text = "\(s.label("addCallTitle", "Add call")) · \(Numbers.ltrNumbers(s.title)) \(s.label("onHold", "On hold"))"
     keypadTitle.isHidden = !addCallMode
     keypadEnd.isHidden = addCallMode
     keypadCall.isHidden = !addCallMode
@@ -535,7 +571,7 @@ final class CallViewController: UIViewController {
 
   /// Title, the matching Team list with presence, and the two ways to transfer.
   private func renderTransfer(_ s: CallSnapshot) {
-    transferTitle.text = s.label("transferWho", "Transfer {a}").replacingOccurrences(of: "{a}", with: s.title)
+    transferTitle.text = s.label("transferWho", "Transfer {a}").replacingOccurrences(of: "{a}", with: Numbers.ltrNumbers(s.title))
     transferMute.setTitle(s.muted ? s.label("unmute", "Unmute") : s.label("mute", "Mute"), for: .normal)
     transferMute.backgroundColor = s.muted ? Ink.text : Ink.fill
     transferMute.setTitleColor(s.muted ? Ink.ground : Ink.text, for: .normal)
@@ -920,9 +956,12 @@ final class CallViewController: UIViewController {
     keypadDigits.lineBreakMode = .byTruncatingHead
     keypadDigits.text = " "
     keypad.addArrangedSubview(keypadDigits)
+    keypadDigits.textAlignment = .center
+    keypadDigits.semanticContentAttribute = .forceLeftToRight
     for row in [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["*", "0", "#"]] {
       let r = UIStackView()
       r.axis = .horizontal
+      r.semanticContentAttribute = .forceLeftToRight // 1 2 3 from the left in every language
       r.spacing = 20
       for d in row {
         let b = UIButton(type: .system)
@@ -1066,7 +1105,15 @@ final class CallViewController: UIViewController {
   }
 
   private func initials(_ s: String) -> String {
-    let parts = s.split(separator: " ").filter { !$0.isEmpty }
+    // Brackets and marks around a word are skipped: "(Sales) Omar" is SO.
+    let parts = s.split(whereSeparator: { $0.isWhitespace })
+      .map { p -> Substring in
+        let start = p.firstIndex(where: { $0.isLetter || $0.isNumber || $0 == "+" }) ?? p.endIndex
+        let rest = p[start...]
+        guard let end = rest.lastIndex(where: { $0.isLetter || $0.isNumber }) else { return Substring() }
+        return rest[...end]
+      }
+      .filter { !$0.isEmpty }
     guard let first = parts.first else { return "?" }
     if !(first.first?.isLetter ?? false) { return String(first.suffix(2)) }
     return (String(first.prefix(1)) + (parts.count > 1 ? String(parts[1].prefix(1)) : "")).uppercased()
@@ -1124,6 +1171,9 @@ final class QualityPill: UIControl {
   private let bars = QualityBarsView()
   private let word = UILabel()
   private let mos = UILabel()
+  private let arrow = UIImageView()
+  private var row: UIStackView!
+  private var rtl: Bool?
 
   init(chevron: Bool) {
     super.init(frame: .zero)
@@ -1131,10 +1181,10 @@ final class QualityPill: UIControl {
     word.font = .systemFont(ofSize: 13, weight: .bold)
     mos.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
     mos.textColor = Ink.text2
-    let arrow = UIImageView(image: UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)))
+    arrow.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
     arrow.tintColor = Ink.text2
     arrow.isHidden = !chevron
-    let row = UIStackView(arrangedSubviews: [bars, word, mos, arrow])
+    row = UIStackView(arrangedSubviews: [bars, word, mos, arrow])
     row.axis = .horizontal
     row.alignment = .center
     row.spacing = 6
@@ -1152,6 +1202,18 @@ final class QualityPill: UIControl {
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+  /// Laid out the way the app's language reads (not the iPhone's), the
+  /// chevron pointing forward: left in Arabic.
+  func setDirection(rtl r: Bool) {
+    if rtl == r { return }
+    rtl = r
+    let d: UISemanticContentAttribute = r ? .forceRightToLeft : .forceLeftToRight
+    semanticContentAttribute = d
+    row.semanticContentAttribute = d
+    arrow.image = UIImage(systemName: r ? "chevron.left" : "chevron.right",
+                          withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+  }
 
   func set(level: Int, word w: String, mos m: String) {
     let fg = Ink.grade(level)

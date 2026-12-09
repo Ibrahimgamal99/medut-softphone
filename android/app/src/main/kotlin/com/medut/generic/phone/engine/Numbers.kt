@@ -2,6 +2,21 @@ package com.medut.generic.phone.engine
 
 /** Numbers and SIP addresses, written the way lib/sip/sip_service.dart does. */
 object Numbers {
+    // ── Numbers in right-to-left text ──────────────────────────────────────
+    // In an Arabic line "+20 100 123 4567" comes out as "4567 123 100 20+":
+    // the "+", spaces and dashes take the line's direction. A left-to-right
+    // isolate (U+2066 … U+2069) keeps a number whole and in order; the marks
+    // are invisible.
+
+    private val numberRun = Regex("[+(]?\\d[\\d\\s().\\-]*\\d|\\+\\d")
+    private val reorderable = Regex("\\+\\d|\\d[\\s().\\-]+\\d")
+
+    /** [text] with each phone number in it kept left to right; plain digits and names as they are. */
+    fun ltrNumbers(text: String): String {
+        if (!reorderable.containsMatchIn(text)) return text
+        return numberRun.replace(text) { m -> if (reorderable.containsMatchIn(m.value)) "\u2066${m.value}\u2069" else m.value }
+    }
+
     /** "sip:201@pbx;transport=tls" or "Sara <sip:201@pbx>" -> "201". */
     fun userPart(uri: String): String {
         var s = uri.replace(Regex("^.*<"), "").replace(Regex(">.*$"), "")

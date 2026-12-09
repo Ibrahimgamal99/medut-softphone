@@ -1,18 +1,52 @@
-import 'package:easy_localization/easy_localization.dart';
+import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 
+import '../core/bidi.dart';
 import '../core/theme.dart';
 import '../sip/quality.dart';
 import '../sip/sip_service.dart';
 
+/// Two letters for an avatar: first and second name, or a number's last two
+/// digits. Brackets and marks around a word are skipped: "(Sales) Omar" is SO.
 String initials(String s) {
-  final parts = s.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+  final parts = s
+      .trim()
+      .split(RegExp(r'\s+'))
+      .map((p) => p.replaceAll(RegExp(r'^[^\p{L}\p{N}+]+|[^\p{L}\p{N}]+$', unicode: true), ''))
+      .where((p) => p.isNotEmpty)
+      .toList();
   if (parts.isEmpty) return '?';
   final first = parts.first;
   if (!RegExp(r'^\p{L}', unicode: true).hasMatch(first)) {
     return first.length <= 2 ? first : first.substring(first.length - 2);
   }
   return (first.characters.first + (parts.length > 1 ? parts[1].characters.first : '')).toUpperCase();
+}
+
+/// A name that may be cut short with "…": the cut is at the end of the
+/// name's own writing, so a long Latin name in an Arabic list keeps its
+/// first letters (not "…Mohamed Abdelrahman El-Sa"). Still lined up with
+/// the start of the line, as any other row text. Numbers in it are kept in
+/// order ([ltrNumbers]).
+class NameText extends StatelessWidget {
+  const NameText(this.text, {super.key, this.style, this.maxLines = 1});
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final own = directionOf(text);
+    final line = Directionality.of(context);
+    return Text(
+      ltrNumbers(text),
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+      textDirection: own,
+      textAlign: own == null || own == line ? null : (line == TextDirection.rtl ? TextAlign.right : TextAlign.left),
+    );
+  }
 }
 
 /// Initials on a colour picked from the name, so a person looks the same in
@@ -440,7 +474,7 @@ class SettingsSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 8),
           child: Text(title!.toUpperCase(),
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: t.text2)),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: captionSpacing(title!, 0.8), color: t.text2)),
         )
       else
         const SizedBox(height: 20),
@@ -536,6 +570,6 @@ class SettingsBadge extends StatelessWidget {
           border: Border.all(color: color.withValues(alpha: 0.4)),
         ),
         child: Text(text.toUpperCase(),
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.3, color: color)),
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: captionSpacing(text, 0.3), color: color)),
       );
 }

@@ -297,4 +297,22 @@ class EngineLogicTest {
         assertEquals("Authorization: Bearer ***", EngineLog.redact("Authorization: Bearer abcdefghijkl"))
         assertEquals("Office: registered", EngineLog.redact("Office: registered"))
     }
+
+    @Test
+    fun numbersStayInOrderInRightToLeftText() {
+        val lri = "\u2066"; val pdi = "\u2069"
+        assertEquals("$lri+201001234567$pdi", Numbers.ltrNumbers("+201001234567"))
+        assertEquals("Sara · $lri+20 100 123 4567$pdi", Numbers.ltrNumbers("Sara · +20 100 123 4567"))
+        assertEquals("1004", Numbers.ltrNumbers("1004"))
+        assertEquals("Omar (Sales) · 1004", Numbers.ltrNumbers("Omar (Sales) · 1004"))
+        assertEquals("سارة", Numbers.ltrNumbers("سارة"))
+    }
+
+    @Test
+    fun initialsSkipBrackets() {
+        assertEquals("SO", com.medut.generic.phone.call.initialsOf("(Sales) Omar"))
+        assertEquals("SA", com.medut.generic.phone.call.initialsOf("Sara Ahmed"))
+        assertEquals("67", com.medut.generic.phone.call.initialsOf("+201001234567"))
+        assertEquals("?", com.medut.generic.phone.call.initialsOf("()"))
+    }
 }

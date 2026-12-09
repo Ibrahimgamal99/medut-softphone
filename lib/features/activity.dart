@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
 import '../core/people.dart';
@@ -470,9 +471,7 @@ class _PersonRow extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    NameText(title,
                         style: TextStyle(
                           fontSize: 15.5,
                           fontWeight: unread ? FontWeight.w800 : FontWeight.w700,
@@ -480,7 +479,7 @@ class _PersonRow extends StatelessWidget {
                         )),
                     if (!open) ...[const SizedBox(height: 4), _Strip(g)],
                     if (open && title != g.number)
-                      Text(g.number, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 11.5)),
+                      Text(ltrNumbers(g.number), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 11.5)),
                   ]),
                 ),
                 const SizedBox(width: 8),
@@ -775,11 +774,8 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(c.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
-                  Text(sub, style: TextStyle(color: missed ? t.missed : t.text2, fontSize: 12.5)),
+                  NameText(c.title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+                  Text(ltrNumbers(sub), style: TextStyle(color: missed ? t.missed : t.text2, fontSize: 12.5)),
                 ]),
               ),
             ]),

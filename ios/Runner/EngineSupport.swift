@@ -544,6 +544,32 @@ final class CallFigures {
 
 /// Numbers and SIP addresses, written the way lib/sip/sip_service.dart does.
 enum Numbers {
+  // In an Arabic line "+20 100 123 4567" comes out as "4567 123 100 20+": the
+  // "+", spaces and dashes take the line's direction. A left-to-right isolate
+  // (U+2066 … U+2069) keeps a number whole and in order; the marks are invisible.
+  private static let numberRun = try! NSRegularExpression(pattern: #"[+(]?\d[\d\s().\-]*\d|\+\d"#)
+  private static let reorderable = try! NSRegularExpression(pattern: #"\+\d|\d[\s().\-]+\d"#)
+
+  private static func hasReorderable(_ s: String) -> Bool {
+    reorderable.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+  }
+
+  /// [text] with each phone number in it kept left to right; plain digits and names as they are.
+  static func ltrNumbers(_ text: String) -> String {
+    guard hasReorderable(text) else { return text }
+    var out = ""
+    var last = text.startIndex
+    for m in numberRun.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+      guard let r = Range(m.range, in: text) else { continue }
+      out += text[last..<r.lowerBound]
+      let run = String(text[r])
+      out += hasReorderable(run) ? "\u{2066}\(run)\u{2069}" : run
+      last = r.upperBound
+    }
+    out += text[last...]
+    return out
+  }
+
   private static func replacing(_ s: String, _ pattern: String, _ with: String = "") -> String {
     s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
   }
