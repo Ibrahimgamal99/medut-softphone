@@ -15,6 +15,7 @@ import '../core/contacts.dart';
 import '../core/db.dart';
 import '../core/people.dart';
 import '../core/providers.dart';
+import '../core/settings.dart';
 import '../core/theme.dart';
 import '../desktop/desktop_files.dart';
 import '../desktop/platform.dart';
@@ -1113,10 +1114,21 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
   /// Where a finger on the waveform is, 0–1, until it lets go.
   double? _dragging;
 
+  /// The speed picked last, for every recording.
+  late double _speed = ref.read(settingsProvider).playbackSpeed;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  void _nextSpeed() {
+    const speeds = AppSettings.playbackSpeeds;
+    final next = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
+    setState(() => _speed = next);
+    ref.read(settingsProvider).playbackSpeed = next;
+    _player.setSpeed(next);
   }
 
   Future<void> _load() async {
@@ -1136,6 +1148,7 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
       // A recording cut off by the end of its call may still say it is empty.
       await SipService.repairWav(widget.path);
       await _player.setFilePath(widget.path);
+      await _player.setSpeed(_speed);
       if (!mounted) return;
       setState(() => _ready = true);
       if (widget.autoplay) _player.play();
@@ -1176,6 +1189,8 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
           final state = st.data;
           final playing = state?.playing ?? false;
           final done = state?.processingState == ProcessingState.completed;
+          // The desktop stretches a recording for another speed before it plays.
+          final preparing = _ready && state?.processingState == ProcessingState.loading;
           return Row(children: [
             Semantics(
               button: true,
@@ -1194,7 +1209,12 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
                   child: SizedBox(
                     width: 40,
                     height: 40,
-                    child: Icon(playing && !done ? Icons.pause_rounded : Icons.play_arrow_rounded, color: t.surface, size: 24),
+                    child: preparing
+                        ? Padding(
+                            padding: const EdgeInsets.all(11),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: t.surface),
+                          )
+                        : Icon(playing && !done ? Icons.pause_rounded : Icons.play_arrow_rounded, color: t.surface, size: 24),
                   ),
                 ),
               ),
@@ -1216,6 +1236,7 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
                 },
               ),
             ),
+            _SpeedChip(speed: _speed, onTap: _ready ? _nextSpeed : null),
             // A computer has no share sheet for files: show it in its folder.
             if (isDesktop)
               IconButton(
@@ -1244,6 +1265,47 @@ class _RecordingPlayerState extends ConsumerState<_RecordingPlayer> {
     final total = _player.duration;
     if (total != null) _player.seek(total * at);
     setState(() => _dragging = null);
+  }
+}
+
+/// 1× → 1.25× → 1.5× → 2× → 1×, a tap at a time.
+class _SpeedChip extends StatelessWidget {
+  const _SpeedChip({required this.speed, required this.onTap});
+  final double speed;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final text = '${speed == speed.roundToDouble() ? speed.toInt() : speed}×';
+    return Tooltip(
+      message: 'playbackSpeed'.tr(),
+      child: Semantics(
+        button: true,
+        label: 'playbackSpeed'.tr(),
+        value: text,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 48,
+            height: 40,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: t.warn.withValues(alpha: speed == 1 ? 0.35 : 0.8)),
+                  color: speed == 1 ? null : t.warn.withValues(alpha: 0.12),
+                ),
+                child: Text(text, maxLines: 1, style: mono(context, size: 11).copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -65,6 +65,8 @@ class AppSettings extends ChangeNotifier {
         await _prefs.setBool(k, b);
       case final int i:
         await _prefs.setInt(k, i);
+      case final double d:
+        await _prefs.setDouble(k, d);
       case final String s:
         await _prefs.setString(k, s);
     }
@@ -199,6 +201,15 @@ class AppSettings extends ChangeNotifier {
   set recordingDir(String v) => _set('recordingDir', v);
   String get recordingCustomDir => _s('recordingCustomDir', '');
   set recordingCustomDir(String v) => _set('recordingCustomDir', v);
+
+  /// The speeds a recording plays at, and the one picked last.
+  static const playbackSpeeds = [1.0, 1.25, 1.5, 2.0];
+  double get playbackSpeed {
+    final v = _prefs.getDouble('playbackSpeed') ?? 1;
+    return playbackSpeeds.contains(v) ? v : 1;
+  }
+
+  set playbackSpeed(double v) => _set('playbackSpeed', v);
 
   // Diagnostics
   bool get debugLogging => _b('debugLogging', false);

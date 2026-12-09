@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ffi' show nullptr;
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:just_audio/just_audio.dart';
@@ -8,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:win32/win32.dart' as win;
 
 import 'platform.dart';
+import 'time_stretch.dart';
 
 /// What the recording player needs from a player: just_audio's AudioPlayer
 /// on the phone, [WavPlayer] on the desktop.
@@ -21,6 +24,9 @@ abstract class Playback {
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration to);
+
+  /// Play [speed] times as fast at the same pitch, now and after a seek.
+  Future<void> setSpeed(double speed);
   Future<void> dispose();
 }
 
@@ -42,16 +48,21 @@ class _JustAudio implements Playback {
   @override
   Future<void> seek(Duration to) => _p.seek(to);
   @override
+  Future<void> setSpeed(double speed) => _p.setSpeed(speed);
+  @override
   Future<void> dispose() => _p.dispose();
 }
 
 /// Plays a PCM WAV file on the desktop with the system's own player
 /// (`paplay` / `pw-play` on Linux, winmm PlaySound on Windows). Seeking plays
 /// a copy that starts at that point; the position is the clock since play.
+/// At another speed the copy is time-stretched first ([timeStretch]).
 class WavPlayer implements Playback {
   final _state = StreamController<PlayerState>.broadcast();
   String _path = '';
   int _dataStart = 44, _dataLen = 0, _byteRate = 0, _align = 2;
+  int _channels = 1, _rate = 8000, _bits = 16;
+  double _speed = 1;
   Duration? _duration;
 
   Duration _from = Duration.zero; // where the playing copy starts
@@ -62,7 +73,7 @@ class WavPlayer implements Playback {
 
   Duration get _position {
     final since = _since;
-    final at = since == null ? _from : _from + DateTime.now().difference(since);
+    final at = since == null ? _from : _from + DateTime.now().difference(since) * _speed;
     final d = _duration ?? Duration.zero;
     return at > d ? d : at;
   }
@@ -96,6 +107,9 @@ class WavPlayer implements Playback {
       int u32(int at) => h[at] | h[at + 1] << 8 | h[at + 2] << 16 | h[at + 3] << 24;
       _byteRate = u32(28);
       _align = (h[32] | h[33] << 8).clamp(1, 64);
+      _channels = (h[22] | h[23] << 8).clamp(1, 8);
+      _rate = u32(24);
+      _bits = h[34] | h[35] << 8;
       _dataStart = 44;
       _dataLen = await raf.length() - 44;
     } finally {
@@ -112,11 +126,13 @@ class WavPlayer implements Playback {
     if (_path.isEmpty || _playing) return;
     if (_position >= (_duration ?? Duration.zero)) _from = Duration.zero;
     final gen = ++_gen;
-    final file = _from == Duration.zero ? _path : await _slice(_from);
+    final stretch = _speed != 1 && _bits == 16 && _rate > 0;
+    if (stretch) _emit(ProcessingState.loading);
+    final file = _from == Duration.zero && !stretch ? _path : await _slice(_from, stretch ? _speed : 1);
     if (gen != _gen) return;
     _since = DateTime.now();
     _emit(ProcessingState.ready);
-    final left = (_duration ?? Duration.zero) - _from;
+    final left = ((_duration ?? Duration.zero) - _from) * (1 / (stretch ? _speed : 1));
     _end = Timer(left, () {
       if (gen != _gen) return;
       _from = _duration ?? Duration.zero;
@@ -165,6 +181,18 @@ class WavPlayer implements Playback {
   }
 
   @override
+  Future<void> setSpeed(double speed) async {
+    if (speed == _speed) return;
+    final was = _playing;
+    final at = _position;
+    _stopSound();
+    _since = null;
+    _from = at;
+    _speed = speed;
+    if (was) await play();
+  }
+
+  @override
   Future<void> dispose() async {
     _stopSound();
     _since = null;
@@ -182,14 +210,23 @@ class WavPlayer implements Playback {
     }
   }
 
-  /// A copy of the file from [at] on: the same header, the data after it.
-  Future<String> _slice(Duration at) async {
+  /// [data] time-stretched off the UI isolate; a long call takes a moment.
+  static Future<Uint8List> _stretched(Uint8List data, int channels, int rate, double speed) => Isolate.run(() {
+        final pcm = Uint8List.fromList(data).buffer.asInt16List(0, data.length ~/ 2);
+        final out = timeStretch(pcm, channels: channels, rate: rate, speed: speed);
+        return out.buffer.asUint8List(0, out.lengthInBytes);
+      });
+
+  /// A copy of the file from [at] on: the same header, the data after it,
+  /// [speed] times as fast.
+  Future<String> _slice(Duration at, double speed) async {
     final skip = (at.inMilliseconds * _byteRate ~/ 1000) ~/ _align * _align;
     final src = await File(_path).open();
     try {
       final header = await src.read(_dataStart);
       await src.setPosition(_dataStart + skip);
-      final data = await src.read(_dataLen - skip);
+      var data = await src.read(_dataLen - skip);
+      if (speed != 1) data = await _stretched(data, _channels, _rate, speed);
       final len = data.length;
       void le(int at, int v) {
         for (var i = 0; i < 4; i++) {
