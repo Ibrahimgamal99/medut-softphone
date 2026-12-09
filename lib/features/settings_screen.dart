@@ -640,13 +640,15 @@ class DiagnosticsScreen extends ConsumerWidget {
             Builder(builder: (context) {
               final rt = sip.runtimes[a.id];
               final ok = rt?.status == RegStatus.registered;
+              // Turned off is a choice, not a fault: grey, and no Retry.
+              final tint = !a.enabled ? t.text2 : (ok ? t.success : t.danger);
               return SettingsTile(
                 icon: ok ? Icons.cloud_done_outlined : Icons.cloud_off,
-                tint: ok ? t.success : t.danger,
+                tint: tint,
                 title: a.label,
                 subtitle: a.enabled ? regText(rt) : 'regOff'.tr(),
-                trailing: SettingsBadge(ok ? 'registered'.tr() : 'notRegistered'.tr(), color: ok ? t.success : t.danger),
-                onTap: ok ? null : () => sip.retryNow(a.id),
+                trailing: a.enabled ? SettingsBadge(ok ? 'registered'.tr() : 'notRegistered'.tr(), color: tint) : null,
+                onTap: ok || !a.enabled ? null : () => sip.retryNow(a.id),
               );
             }),
         ]),

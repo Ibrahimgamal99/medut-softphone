@@ -1561,7 +1561,8 @@ object PhoneEngine {
      * or there is nothing to dial.
      */
     fun callFromLink(raw: String, fromText: Boolean, oneTap: Boolean = false): Boolean {
-        if (!(oneTap || config.linkOneTap) || repo.all().isEmpty() || calls.isNotEmpty()) return false
+        // No account turned on: nothing will register, the keypad says why on Call.
+        if (!(oneTap || config.linkOneTap) || repo.defaultAccount() == null || calls.isNotEmpty()) return false
         // The microphone taken away since sign-in: a call would go out silent.
         // The keypad's Call asks for it first.
         if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {

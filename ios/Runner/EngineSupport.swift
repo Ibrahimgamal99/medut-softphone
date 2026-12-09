@@ -664,7 +664,9 @@ enum Numbers {
     guard let r = reason,
           let m = r.range(of: "^\\s*[1-6]\\d\\d\\b", options: .regularExpression) else { return nil }
     let code = Int(r[m].trimmingCharacters(in: .whitespaces)) ?? 0
-    return (code, r[m.upperBound...].trimmingCharacters(in: .whitespaces))
+    // The phrase only: a Reason header's tail (",Q.850;cause=17") is not for people.
+    let phrase = r[m.upperBound...].split(whereSeparator: { $0 == "," || $0 == ";" }).first.map(String.init) ?? ""
+    return (code, phrase.trimmingCharacters(in: .whitespaces))
   }
 
   /// An outgoing call's RINGING means the far end rings with "180 Ringing".

@@ -1267,7 +1267,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// off, no account, a call is up, or nothing to dial.
   /// [oneTap]: Call back on a dropped call's notice, a call whatever the setting.
   func callFromLink(_ raw: String, oneTap: Bool = false, fill: @escaping (String) -> Void) -> Bool {
-    if !(oneTap || config.linkOneTap) || repo.all().isEmpty || !calls.isEmpty { return false }
+    // No account turned on: nothing will register, the keypad says why on Call.
+    if !(oneTap || config.linkOneTap) || repo.defaultAccount() == nil || !calls.isEmpty { return false }
     // The microphone not (or no longer) allowed: a call would go out silent.
     // The keypad's Call asks for it first.
     if AVAudioSession.sharedInstance().recordPermission != .granted { return false }

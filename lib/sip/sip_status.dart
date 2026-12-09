@@ -6,7 +6,8 @@ library;
 (int, String)? sipStatus(String? reason) {
   final m = RegExp(r'^\s*([1-6]\d\d)\b\s*(.*)$').firstMatch(reason ?? '');
   if (m == null) return null;
-  return (int.parse(m.group(1)!), m.group(2)!.trim());
+  // The phrase only: a Reason header's tail (",Q.850;cause=17") is not for people.
+  return (int.parse(m.group(1)!), m.group(2)!.split(RegExp('[,;]')).first.trim());
 }
 
 /// An outgoing call's RINGING means the far end rings when it came with

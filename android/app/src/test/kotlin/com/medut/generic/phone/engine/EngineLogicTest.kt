@@ -214,6 +214,7 @@ class EngineLogicTest {
     fun sipStatusReadsTheCodeAndPhrase() {
         assertEquals(180 to "Ringing", Numbers.sipStatus("180 Ringing"))
         assertEquals(486 to "Busy Here", Numbers.sipStatus(" 486 Busy Here "))
+        assertEquals(486 to "Busy Here", Numbers.sipStatus("486 Busy Here,Q.850;cause=17"))
         assertNull(Numbers.sipStatus("Network unreachable"))
         assertNull(Numbers.sipStatus(null))
         assertNull(Numbers.sipStatus("1800 tokens"))

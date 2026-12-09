@@ -87,7 +87,8 @@ object Numbers {
     /** "<code> <phrase>" of a SIP response at the start of [reason], or null. */
     fun sipStatus(reason: String?): Pair<Int, String>? {
         val m = Regex("^\\s*([1-6]\\d\\d)\\b\\s*(.*)$").find(reason ?: "") ?: return null
-        return m.groupValues[1].toInt() to m.groupValues[2].trim()
+        // The phrase only: a Reason header's tail (",Q.850;cause=17") is not for people.
+        return m.groupValues[1].toInt() to m.groupValues[2].substringBefore(',').substringBefore(';').trim()
     }
 
     /**
