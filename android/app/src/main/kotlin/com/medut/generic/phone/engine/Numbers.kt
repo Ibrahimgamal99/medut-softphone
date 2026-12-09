@@ -29,6 +29,46 @@ object Numbers {
     fun referUri(uri: String): String =
         if (Regex("^sips?:", RegexOption.IGNORE_CASE).containsMatchIn(uri)) uri else "sip:$uri"
 
+    /** Arabic-Indic and Persian digits as 0-9, one for one. */
+    fun foldDigits(s: String): String = buildString(s.length) {
+        for (c in s) append(
+            when (c) {
+                in '\u0660'..'\u0669' -> '0' + (c - '\u0660')
+                in '\u06F0'..'\u06F9' -> '0' + (c - '\u06F0')
+                else -> c
+            },
+        )
+    }
+
+    /** A number as written by people, as a dial string: digits, * and #, and a leading + kept. */
+    fun dialString(raw: String): String {
+        val s = foldDigits(raw).trim()
+        val digits = s.replace(Regex("[^0-9*#]"), "")
+        return if (s.startsWith("+") && digits.isNotEmpty()) "+$digits" else digits
+    }
+
+    /**
+     * The number in what another app handed over. A `tel:` link's body
+     * ([fromText] false) loses its parameters (`;ext=`, `;phone-context=`)
+     * and pauses (`,`); a text selection gives its first number-shaped run
+     * with 3 or more digits. Empty when there is nothing to dial.
+     */
+    fun linkTarget(raw: String, fromText: Boolean): String {
+        val s = raw.trim()
+        if (!fromText) return dialString(s.split(';', ',').first().trimStart('/'))
+        for (m in phoneRun.findAll(s.take(500))) {
+            val t = dialString(m.value)
+            if (t.count { it in '0'..'9' } >= 3) return t
+        }
+        return ""
+    }
+
+    /** Digits (Arabic-Indic too), * and #, with one-line separators between them. */
+    private val phoneRun = Regex(
+        "\\+?[0-9\u0660-\u0669\u06F0-\u06F9*#]" +
+            "(?:[0-9\u0660-\u0669\u06F0-\u06F9*# \\t\u00A0().\\-]*[0-9\u0660-\u0669\u06F0-\u06F9#])?",
+    )
+
     /** "<code> <phrase>" of a SIP response at the start of [reason], or null. */
     fun sipStatus(reason: String?): Pair<Int, String>? {
         val m = Regex("^\\s*([1-6]\\d\\d)\\b\\s*(.*)$").find(reason ?: "") ?: return null

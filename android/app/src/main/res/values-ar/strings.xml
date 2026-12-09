@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The text-selection menu entry (DialLinkActivity). -->
+    <string name="call_with_app">الاتصال عبر Medut</string>
+</resources>

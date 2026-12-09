@@ -229,4 +229,21 @@ class EngineLogicTest {
         assertFalse(Numbers.rangOut(true, 486))
         assertFalse(Numbers.rangOut(true, 603))
     }
+
+    @Test
+    fun aTelLinkGivesItsNumber() {
+        assertEquals("+201001234567", Numbers.linkTarget("+20 100 123-4567", fromText = false))
+        assertEquals("201", Numbers.linkTarget("201;phone-context=example.com", fromText = false))
+        assertEquals("201", Numbers.linkTarget("//201,,5", fromText = false))
+        assertEquals("0100", Numbers.linkTarget("\u0660\u0661\u0660\u0660", fromText = false))
+        assertEquals("01234", Numbers.linkTarget("\u06F0\u06F1\u06F2\u06F3\u06F4", fromText = false))
+    }
+
+    @Test
+    fun aSelectionGivesItsFirstNumber() {
+        assertEquals("+201001234567", Numbers.linkTarget("Call Sara on +20 (100) 123-4567 today", fromText = true))
+        assertEquals("201", Numbers.linkTarget("room 7, ext. 201", fromText = true))
+        assertEquals("", Numbers.linkTarget("no number here", fromText = true))
+        assertEquals("", Numbers.linkTarget("page 12", fromText = true))
+    }
 }

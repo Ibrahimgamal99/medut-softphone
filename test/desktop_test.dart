@@ -11,6 +11,12 @@ void main() {
       expect(LaunchRequest.target('tel:201;phone-context=example.com'), '201');
     });
 
+    test('tel: pauses go, Arabic-Indic digits become 0-9', () {
+      expect(LaunchRequest.target('tel:201,,5'), '201');
+      expect(LaunchRequest.target('tel:%D9%A0%D9%A1%D9%A0%D9%A0'), '0100');
+      expect(LaunchRequest.target('۰۱۲۳۴'), '01234');
+    });
+
     test('callto: with or without slashes', () {
       expect(LaunchRequest.target('callto://201'), '201');
       expect(LaunchRequest.target('callto:0100 123 4567'), '01001234567');

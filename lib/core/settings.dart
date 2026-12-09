@@ -156,6 +156,10 @@ class AppSettings extends ChangeNotifier {
   set autoAnswer(bool v) => _set('autoAnswer', v);
   int get autoAnswerDelay => _prefs.getInt('autoAnswerDelay') ?? 3;
   set autoAnswerDelay(int v) => _set('autoAnswerDelay', v);
+
+  /// A number tapped in another app is called at once; off, it waits in the keypad.
+  bool get linkOneTap => _b('linkOneTap', true);
+  set linkOneTap(bool v) => _set('linkOneTap', v);
   bool get showCallQuality => _b('showCallQuality', true);
   set showCallQuality(bool v) => _set('showCallQuality', v);
   Set<String> get blocked => (jsonDecode(_s('blocked', '[]')) as List).cast<String>().toSet();

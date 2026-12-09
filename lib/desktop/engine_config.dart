@@ -87,6 +87,9 @@ class EngineConfig {
 
   // Calls
   bool get autoAnswer => _b('autoAnswer', false);
+
+  /// A number from a link is called at once; off, it waits in the keypad.
+  bool get linkOneTap => _b('linkOneTap', true);
   int get autoAnswerDelay => _i('autoAnswerDelay', 3);
   bool get showCallQuality => _b('showCallQuality', true);
   Set<String> get blocked => _strings('blocked').toSet();

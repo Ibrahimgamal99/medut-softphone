@@ -28,6 +28,10 @@ Future<bool> ensureMic(BuildContext context) async {
 /// The longest number or address the dialer takes.
 const maxDialLength = 128;
 
+/// A number for the keypad from outside (a tapped link): the open dialer
+/// takes it, or the next one to open does.
+final dialFill = ValueNotifier<String?>(null);
+
 /// A key that starts a number when typed on the desktop with no text field
 /// in use: digits (Arabic-Indic too), * # +, and letters for a name or address.
 final dialable = RegExp(r'^[0-9*#+a-zA-Z\u0660-\u0669\u06F0-\u06F9]$');
@@ -93,11 +97,21 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     _loadRecent();
     _db.addListener(_loadRecent);
     if (isDesktop) HardwareKeyboard.instance.addHandler(_typedAnywhere);
+    dialFill.addListener(_takeFill);
+    _takeFill();
+  }
+
+  void _takeFill() {
+    final n = dialFill.value;
+    if (n == null) return;
+    dialFill.value = null;
+    _set(dialDigits(n).trim());
   }
 
   @override
   void dispose() {
     if (isDesktop) HardwareKeyboard.instance.removeHandler(_typedAnywhere);
+    dialFill.removeListener(_takeFill);
     _db.removeListener(_loadRecent);
     _ctrl.removeListener(_changed);
     _ctrl.dispose();

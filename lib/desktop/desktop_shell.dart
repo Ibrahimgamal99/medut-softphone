@@ -318,9 +318,23 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     if (!r.minimized || r.dial != null) await showWindow();
     final number = r.dial;
     if (number == null) return;
-    // Opened by a link at start-up: give the account a moment to register.
-    for (var i = 0; i < 20 && !_engine.runtimes.values.any((rt) => rt.status == 'registered'); i++) {
+    // "One-tap calls from links" off, or a call already up: the keypad, to check and call.
+    if (!_engine.config.linkOneTap || _engine.calls.isNotEmpty) {
+      NativeBridge.instance.deliver('openRoute', {'route': 'dial:$number'});
+      return;
+    }
+    // Opened by a link at start-up or while reconnecting: wait for an
+    // account to register, up to 15 s, then leave the number in the keypad.
+    bool up() => _engine.runtimes.values.any((rt) => rt.status == 'registered');
+    for (var i = 0; i < 60 && !up(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    if (!up()) {
+      NativeBridge.instance.deliver('notice', {
+        'text': _engine.config.label('linkNotConnected', 'Not connected yet. The number is in the keypad.'),
+      });
+      NativeBridge.instance.deliver('openRoute', {'route': 'dial:$number'});
+      return;
     }
     _sip?.dial(number);
   }

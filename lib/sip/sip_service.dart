@@ -170,7 +170,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     'addCallTitle', 'presenceOpen', 'presenceBusy', 'presenceClosed', 'presenceUnknown',
     // Notifications and notices
     'appName', 'keepAliveConnecting', 'keepAliveOn', 'missedCall', 'missedCalls',
-    'noAccount', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected',
+    'noAccount', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
     // Call waiting
     'callWaiting', 'endAndAnswer', 'holdAndAnswer',
     'code_dndOn', 'code_dndOff', 'code_queueLogin', 'code_queueLogout',
@@ -211,6 +211,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
       'showCallQuality': s.showCallQuality,
       'blocked': s.blocked.toList(),
       'keepAlive': s.keepAlive,
+      'linkOneTap': s.linkOneTap,
       'status': s.status.name,
       'officeHours': s.officeHours,
       'officeDays': s.officeDays.join(','),

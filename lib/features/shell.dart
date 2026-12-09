@@ -45,6 +45,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ..showSnackBar(SnackBar(content: Text(msg)));
     }));
     _subs.add(NativeBridge.instance.routes.listen(_openRoute));
+    final pending = NativeBridge.instance.takePendingRoute();
+    if (pending != null) WidgetsBinding.instance.addPostFrameCallback((_) => _openRoute(pending));
   }
 
   @override
@@ -88,8 +90,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         setState(() => _tab = 0);
         ref.read(settingsProvider).activitySeenAt = DateTime.now();
         sip.missedSeen();
+      case final r when r.startsWith('dial:'):
+        // A number tapped in another app, for the user to check and call.
+        dialFill.value = r.substring(5);
+        if (_wideKeypadShown) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        _openKeypad();
     }
   }
+
+  /// Desktop, wide: the keypad is always on screen beside the tabs.
+  bool get _wideKeypadShown => isDesktop && (MediaQuery.maybeSizeOf(context)?.width ?? 0) >= _wideFrom && !ref.read(sipProvider).hasCall;
 
   /// The keypad, full screen over the tabs.
   void _openKeypad() {

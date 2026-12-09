@@ -79,6 +79,8 @@ struct EngineConfig {
   var ringback: Bool { b("ringback", true) }
   var autoAnswer: Bool { b("autoAnswer", false) }
   var autoAnswerDelay: Int { i("autoAnswerDelay", 3) }
+  /// A number tapped elsewhere is called at once; off, it waits in the keypad.
+  var linkOneTap: Bool { b("linkOneTap", true) }
   var showCallQuality: Bool { b("showCallQuality", true) }
   var blocked: Set<String> { Set(strings("blocked")) }
   var status: String { s("status", "available") }
@@ -567,6 +569,32 @@ enum Numbers {
   /// The Refer-To of a transfer: a full sip: URI.
   static func referUri(_ uri: String) -> String {
     uri.range(of: "^sips?:", options: [.regularExpression, .caseInsensitive]) != nil ? uri : "sip:\(uri)"
+  }
+
+  /// Arabic-Indic and Persian digits as 0-9, one for one.
+  static func foldDigits(_ s: String) -> String {
+    String(String.UnicodeScalarView(s.unicodeScalars.map { u in
+      switch u.value {
+      case 0x0660...0x0669: return Unicode.Scalar(0x30 + u.value - 0x0660)!
+      case 0x06F0...0x06F9: return Unicode.Scalar(0x30 + u.value - 0x06F0)!
+      default: return u
+      }
+    }))
+  }
+
+  /// A number as written by people, as a dial string: digits, * and #, and a leading + kept.
+  static func dialString(_ raw: String) -> String {
+    let s = foldDigits(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    let digits = s.filter { "0123456789*#".contains($0) }
+    return s.hasPrefix("+") && !digits.isEmpty ? "+" + digits : digits
+  }
+
+  /// The number in a `tel:` link's body (or a contact handle): without its
+  /// parameters (`;ext=`, `;phone-context=`) and pauses (`,`).
+  static func linkTarget(_ raw: String) -> String {
+    let body = raw.trimmingCharacters(in: .whitespaces)
+      .split(whereSeparator: { $0 == ";" || $0 == "," }).first.map(String.init) ?? ""
+    return dialString(String(body.drop(while: { $0 == "/" })))
   }
 
   /// "<code> <phrase>" of a SIP response at the start of [reason], or nil.

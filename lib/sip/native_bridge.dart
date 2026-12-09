@@ -35,6 +35,15 @@ class NativeBridge {
   /// A notification or the call screen asks for a Flutter flow (chat, Calls tab).
   Stream<String> get routes => _routes.stream;
 
+  String? _pendingRoute;
+
+  /// The route that came before anything listened, once.
+  String? takePendingRoute() {
+    final r = _pendingRoute;
+    _pendingRoute = null;
+    return r;
+  }
+
   /// Native wrote a call or a message into the history database.
   Stream<void> get historyChanges => _history.stream;
 
@@ -48,7 +57,13 @@ class NativeBridge {
       case 'state':
         _states.add(_map(call.arguments));
       case 'openRoute':
-        _routes.add(_map(call.arguments)['route'] as String? ?? '');
+        final route = _map(call.arguments)['route'] as String? ?? '';
+        // Before the app's screens listen (opened cold by a link), it waits.
+        if (_routes.hasListener) {
+          _routes.add(route);
+        } else {
+          _pendingRoute = route;
+        }
       case 'historyChanged':
         _history.add(null);
       case 'notice':

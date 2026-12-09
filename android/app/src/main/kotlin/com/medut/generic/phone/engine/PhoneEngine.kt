@@ -1394,6 +1394,49 @@ object PhoneEngine {
         return runtimes[def.id]
     }
 
+    /**
+     * Click-to-call: a number another app handed over (a tapped `tel:` link,
+     * "Call with Medut" on a selection). With "One-tap calls from links" on
+     * it is called at once, or as soon as its account registers (up to 15 s:
+     * a cold start, a phone just back online). False when the number belongs
+     * in the keypad instead: the setting is off, no account, a call is up,
+     * or there is nothing to dial.
+     */
+    fun callFromLink(raw: String, fromText: Boolean): Boolean {
+        if (!config.linkOneTap || repo.all().isEmpty() || calls.isNotEmpty()) return false
+        val target = Numbers.linkTarget(raw, fromText)
+        if (target.isEmpty()) return false
+        linkWait?.let(main::removeCallbacks)
+        val since = android.os.SystemClock.elapsedRealtime()
+        val wait = object : Runnable {
+            override fun run() {
+                val rt = accountFor(target, null)
+                when {
+                    calls.isNotEmpty() -> linkWait = null // a call came in meanwhile
+                    rt?.status == "registered" -> {
+                        linkWait = null
+                        EngineLog.conn("click-to-call: calling $target")
+                        if (dial(target, rt.cfg.id, null) == null) MainActivity.open(app, "dial:$target")
+                    }
+                    android.os.SystemClock.elapsedRealtime() - since > LINK_WAIT_MS -> {
+                        linkWait = null
+                        EngineLog.conn("click-to-call: not registered after ${LINK_WAIT_MS / 1000}s")
+                        notice(config.label("linkNotConnected", "Not connected yet. The number is in the keypad."))
+                        MainActivity.open(app, "dial:$target")
+                    }
+                    else -> main.postDelayed(this, 250)
+                }
+            }
+        }
+        linkWait = wait
+        accountFor(target, null)?.let { if (it.status == "failed" || it.status == "reconnecting") retryNow(it.cfg.id) }
+        wait.run()
+        return true
+    }
+
+    private var linkWait: Runnable? = null
+    private const val LINK_WAIT_MS = 15_000L
+
     /** Places a call; an active call is put on hold first ("Add call"). */
     fun dial(input: String, accountId: String?, name: String?): ActiveCall? {
         val rt = accountFor(input, accountId)

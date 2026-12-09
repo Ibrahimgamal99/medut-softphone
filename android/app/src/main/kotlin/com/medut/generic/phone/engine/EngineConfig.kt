@@ -93,6 +93,8 @@ class EngineConfig(private val j: JSONObject) {
     val showCallQuality get() = b("showCallQuality", true)
     val blocked: Set<String> get() = strings("blocked").toSet()
     val keepAlive get() = b("keepAlive", true)
+    /** A number tapped in another app is called at once; off, it waits in the keypad. */
+    val linkOneTap get() = b("linkOneTap", true)
 
     // Your status
     val status get() = s("status", "available")

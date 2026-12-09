@@ -60,6 +60,32 @@
             </intent-filter>
         </activity>
 
+        <!-- Click-to-call: puts Medut in Android's "Open with" chooser for a
+             tapped phone number (tel: VIEW / DIAL / CALL) and adds "Call with
+             Medut" to the text-selection menu. No UI: it calls, or fills the
+             number in the keypad, and finishes. -->
+        <activity
+            android:name=".DialLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW"/>
+                <action android:name="android.intent.action.DIAL"/>
+                <action android:name="android.intent.action.CALL"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="tel"/>
+            </intent-filter>
+            <intent-filter android:label="@string/call_with_app">
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>
+
         <!-- Native ringing + in-call screen, Transfer and Add call. Draws with
              plain Views in one frame, no Flutter at all. showWhenLocked/turnScreenOn
              are set at runtime only while a call is presented. -->

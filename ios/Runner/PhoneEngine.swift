@@ -1104,6 +1104,45 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   // MARK: Placing calls and transfers
 
+  /// Click-to-call: a number from outside the app (a `tel:` URL, a call
+  /// started from the Phone app's Recents or a contact). With "One-tap calls
+  /// from links" on it is called at once, or as soon as its account registers
+  /// (up to 15 s). False when it belongs in the keypad instead: the setting is
+  /// off, no account, a call is up, or nothing to dial.
+  func callFromLink(_ raw: String, fill: @escaping (String) -> Void) -> Bool {
+    if !config.linkOneTap || repo.all().isEmpty || !calls.isEmpty { return false }
+    let target = Numbers.linkTarget(raw)
+    if target.isEmpty { return false }
+    linkWait?.invalidate()
+    if let rt = accountFor(target, accountId: nil), rt.status == "failed" || rt.status == "reconnecting" {
+      retryNow(rt.cfg.id)
+    }
+    let since = Date()
+    let check: (Timer?) -> Void = { [weak self] t in
+      guard let self = self else { t?.invalidate(); return }
+      let rt = self.accountFor(target, accountId: nil)
+      if !self.calls.isEmpty {
+        t?.invalidate() // a call came in meanwhile
+      } else if let rt = rt, rt.status == "registered" {
+        t?.invalidate()
+        if self.dial(target, accountId: rt.cfg.id, name: nil) == nil { fill(target) }
+      } else if Date().timeIntervalSince(since) > 15 {
+        t?.invalidate()
+        self.notice(self.config.label("linkNotConnected", "Not connected yet. The number is in the keypad."))
+        fill(target)
+      } else {
+        return
+      }
+      self.linkWait = nil
+    }
+    let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { check($0) }
+    linkWait = timer
+    check(timer)
+    return true
+  }
+
+  private var linkWait: Timer?
+
   private func accountFor(_ number: String, accountId: String?) -> AccountRuntime? {
     if let id = accountId, let rt = runtimes[id], !rt.probe { return rt }
     for r in config.dialRules where r.matches(number) {

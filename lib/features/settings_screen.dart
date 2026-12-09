@@ -193,6 +193,8 @@ class SettingsScreen extends ConsumerWidget {
                 builder: (_) => const _AutoAnswerDelaySheet(),
               ),
             ),
+          _switch(context, Icons.touch_app_outlined, t.info, 'linkOneTap'.tr(), 'linkOneTapSub'.tr(), s.linkOneTap,
+              (v) => s.linkOneTap = v),
           SettingsTile(
             icon: Icons.block,
             tint: t.danger,

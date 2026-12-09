@@ -118,6 +118,16 @@ void main() {
     expect(c.text, '');
   });
 
+  testWidgets('a number from a link fills the keypad, open or not yet', (tester) async {
+    dialFill.value = '٠١٠٠ 123';
+    await pump(tester, const Size(412, 915));
+    expect(number(tester).text, '0100 123');
+    expect(dialFill.value, isNull);
+    dialFill.value = '+201001234567';
+    await tester.pump();
+    expect(number(tester).text, '+201001234567');
+  });
+
   testWidgets('the keys stay put while typing, as matches come and go', (tester) async {
     await pump(tester, const Size(360, 640), history: [called('204', 'Sara'), called('2015550123', 'Omar')]);
     Map<String, Rect> where() => {
