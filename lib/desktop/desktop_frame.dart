@@ -83,9 +83,12 @@ class DesktopFrame extends StatelessWidget {
           // Kept mounted under the call so the tabs keep their place; it
           // gives up the keyboard while the call is over it.
           Positioned.fill(
-            child: Offstage(
-              offstage: card,
-              child: TickerMode(enabled: !card, child: ExcludeFocus(excluding: card || over, child: child)),
+            child: KeepSize(
+              keep: card,
+              child: Offstage(
+                offstage: card,
+                child: TickerMode(enabled: !card, child: ExcludeFocus(excluding: card || over, child: child)),
+              ),
             ),
           ),
           if (card)
@@ -103,4 +106,40 @@ class DesktopFrame extends StatelessWidget {
   /// The call screen sits above the Navigator, so it brings the Overlay its
   /// text field and tooltips need.
   static Widget _own(Widget view) => Overlay(initialEntries: [OverlayEntry(builder: (_) => view)]);
+}
+
+/// While [keep], lays [child] out at the size it last had rather than the
+/// window's: under the ringing or small call card the app stays as it was
+/// (both columns), so coming back to full size needs no rebuild. On X11
+/// Flutter shows its last, smaller frame stretched to a window that grew if
+/// the new frame takes over 100 ms, and reads past that frame doing it.
+class KeepSize extends StatefulWidget {
+  const KeepSize({super.key, required this.keep, required this.child});
+  final bool keep;
+  final Widget child;
+
+  @override
+  State<KeepSize> createState() => _KeepSizeState();
+}
+
+class _KeepSizeState extends State<KeepSize> {
+  Size? _last;
+
+  // One shape whether keeping or not: a change of shape would rebuild the
+  // app underneath and lose its state.
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        if (!widget.keep || _last == null) _last = c.biggest;
+        final size = _last!;
+        return ClipRect(
+          child: OverflowBox(
+            alignment: AlignmentDirectional.topStart,
+            minWidth: size.width,
+            maxWidth: size.width,
+            minHeight: size.height,
+            maxHeight: size.height,
+            child: widget.child,
+          ),
+        );
+      });
 }

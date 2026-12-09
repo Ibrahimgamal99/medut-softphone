@@ -76,4 +76,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('a form'), findsOneWidget);
   });
+
+  testWidgets('under a call card the app keeps its size and its state', (tester) async {
+    final keep = ValueNotifier(false);
+    final box = GlobalKey();
+    Widget app(Size window) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox.fromSize(
+              size: window,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: keep,
+                builder: (_, k, child) => KeepSize(keep: k, child: child!),
+                child: _Counter(key: box),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(app(const Size(780, 560)));
+    final state = tester.state(find.byKey(box));
+    expect(tester.getSize(find.byKey(box)), const Size(780, 560));
+    keep.value = true;
+    await tester.pumpWidget(app(const Size(360, 76))); // the small call card
+    expect(tester.getSize(find.byKey(box)), const Size(780, 560));
+    expect(tester.state(find.byKey(box)), same(state));
+    keep.value = false;
+    await tester.pumpWidget(app(const Size(780, 560)));
+    expect(tester.getSize(find.byKey(box)), const Size(780, 560));
+    expect(tester.state(find.byKey(box)), same(state));
+    await tester.pumpWidget(app(const Size(790, 590))); // and it follows the window again
+    expect(tester.getSize(find.byKey(box)), const Size(790, 590));
+  });
+}
+
+class _Counter extends StatefulWidget {
+  const _Counter({super.key});
+  @override
+  State<_Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<_Counter> {
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
