@@ -120,6 +120,16 @@ final class MedutBridge {
       result(nil)
     case "getLog":
       result(EngineLog.read(args["kind"] as? String ?? "conn", since: (args["since"] as? NSNumber)?.intValue ?? 0))
+    case "fullLog":
+      // The file reads off the main thread: it can be 2 MB.
+      DispatchQueue.global(qos: .userInitiated).async {
+        let text = EngineLog.full()
+        DispatchQueue.main.async { result(text) }
+      }
+    case "clearLog":
+      EngineLog.clear()
+      engine.pushState()
+      result(nil)
     case "openCallScreen":
       CallScreenPresenter.present()
       result(nil)

@@ -131,6 +131,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   /// didFinishLaunching: every launch, with or without UI (a VoIP push).
   func start() {
+    EngineLog.start()
     if started { return }
     started = true
     pushToken = UserDefaults.standard.string(forKey: "medut.engine.pushToken")
@@ -240,7 +241,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   @objc private func appWillTerminate() {
     guard !calls.isEmpty else { return }
     for ac in calls {
-      if ac.phase == .incoming { decline(ac, code: 486) } else { hangup(ac) }
+      if ac.phase == .incoming { decline(ac, code: 486) } else { hangup(ac, why: "app closed") }
     }
     let deadline = Date().addingTimeInterval(0.5)
     while Date() < deadline {
@@ -577,7 +578,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
         guard self.calls.contains(where: { $0 === ac }), ac.phase == .active,
               let since = ac.lostSince, Date().timeIntervalSince(since) >= Recovery.lostGrace else { return }
         EngineLog.conn("call \(ac.id): no audio for \(Int(Recovery.lostGrace))s, hanging up")
-        self.hangup(ac)
+        self.hangup(ac, why: "no audio for \(Int(Recovery.lostGrace))s")
         self.notice(self.config.label("callLost", "The call with {name} dropped: the connection was lost.", ["name": ac.title]))
         self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: ac.title)
       }
@@ -749,7 +750,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     codeCall = ac
     // The PBX hangs up after its announcement; if it does not, we do.
     let w = DispatchWorkItem { [weak self, weak ac] in
-      if let ac = ac, self?.calls.contains(where: { $0 === ac }) == true { self?.hangup(ac) }
+      if let ac = ac, self?.calls.contains(where: { $0 === ac }) == true { self?.hangup(ac, why: "feature code still up after its announcement") }
     }
     ac.backstop = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
@@ -905,7 +906,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
         ac.answeredAt = Date()
       }
       ac.phase = .active
-      if let old = ac.replaces, calls.contains(where: { $0 === old }) { hangup(old) }
+      if let old = ac.replaces, calls.contains(where: { $0 === old }) { hangup(old, why: "replaced by the transferred call") }
       ac.replaces = nil
       if first && config.recordingMode == "always" && ac.runtime.cfg.recordCalls && !ac.recording { toggleRecord(ac) }
     case .held:
@@ -1068,7 +1069,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case "acceptWaiting": acceptWaiting(endCurrent: args["endCurrent"] as? Bool ?? false)
     case "declineWaiting": if let w = waitingCall() { decline(w, code: 486) }
     case "completeTransfer": completeTransfer()
-    case "cancelTransfer": if let c = calls.first(where: { $0.transferOf != nil }) { hangup(c) }
+    case "cancelTransfer": if let c = calls.first(where: { $0.transferOf != nil }) { hangup(c, why: "back to the caller") }
     case "transferBlind": if let t = args["target"] as? String { transferBlind(t) }
     case "transferWarm": if let t = args["target"] as? String { transferAttended(t) }
     case "addCall": if let n = args["number"] as? String { _ = dial(n, accountId: focused?.runtime.cfg.id, name: nil) }
@@ -1106,7 +1107,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// [endCurrent] is hung up first.
   private func acceptWaiting(endCurrent: Bool) {
     guard let w = waitingCall() else { return }
-    if endCurrent { for other in calls where other !== w { hangup(other) } }
+    if endCurrent { for other in calls where other !== w { hangup(other, why: "end & answer") } }
     answer(w)
   }
 
@@ -1115,7 +1116,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     try? ac.call.reject(statusCode: code, reason: code == 486 ? "Busy Here" : "Decline")
   }
 
-  func hangup(_ ac: ActiveCall) {
+  /// Ends [ac] from this side; [why] goes in the connection log, so every local end has a cause.
+  func hangup(_ ac: ActiveCall, why: String = "hang-up button") {
+    EngineLog.conn("hanging up \(ac.id): \(why)")
     ac.endedLocally = true
     if ac.recording {
       try? ac.call.stopRecording()
@@ -1318,7 +1321,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func armBackstop(_ ac: ActiveCall) {
     ac.backstop?.cancel()
     let w = DispatchWorkItem { [weak self, weak ac] in
-      if let ac = ac, ac.transferring, self?.calls.contains(where: { $0 === ac }) == true { self?.hangup(ac) }
+      if let ac = ac, ac.transferring, self?.calls.contains(where: { $0 === ac }) == true { self?.hangup(ac, why: "transfer not confirmed in time") }
     }
     ac.backstop = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
@@ -1339,7 +1342,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     guard let consult = calls.first(where: { $0.transferOf != nil }), let original = consult.transferOf else { return }
     if consult.phase == .outgoing || consult.phase == .incoming {
       consult.transferOf = nil // its end must not take the caller off hold
-      hangup(consult)
+      hangup(consult, why: "consulted party not answering; blind transfer instead")
       refer(original, consult.number)
     } else {
       original.transferring = true
@@ -1377,7 +1380,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
         // The PBX would not join the two calls: a plain transfer instead.
         ac.semiTried = true
         consult.transferOf = nil
-        hangup(consult)
+        hangup(consult, why: "attended transfer refused; plain transfer instead")
         refer(ac, consult.number)
         return
       }

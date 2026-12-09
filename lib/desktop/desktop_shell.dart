@@ -313,7 +313,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     if (r.answer) return _engine.action('answer');
     if (r.hangup) {
       for (final c in _engine.calls.toList()) {
-        await _engine.hangup(c);
+        await _engine.hangup(c, why: 'hang-up from the command line');
       }
       return;
     }
@@ -432,7 +432,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
         NativeBridge.instance.deliver('openRoute', {'route': 'activity'});
       case 'hangup':
         for (final c in _engine.calls.toList()) {
-          unawaited(_engine.hangup(c));
+          unawaited(_engine.hangup(c, why: 'hang-up from the tray'));
         }
       case 'dnd':
         _sip?.setMyStatus(_settings.status == MyStatus.dnd ? MyStatus.available : MyStatus.dnd);

@@ -4,4 +4,14 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- The call screen in a chosen state, for layout checks and screenshots
+             (how to start it: CallPreviewActivity.kt). Debug builds only. -->
+        <activity
+            android:name=".CallPreviewActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+    </application>
 </manifest>

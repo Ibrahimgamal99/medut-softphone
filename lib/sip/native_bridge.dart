@@ -141,6 +141,12 @@ class NativeBridge {
     return r == null ? null : _map(r);
   }
 
+  /// The whole log file (both logs, redacted), oldest first.
+  Future<String?> fullLog() => _invoke<String>('fullLog');
+
+  /// Empties both logs and the file.
+  Future<void> clearLog() => _invoke('clearLog');
+
   Future<void> openCallScreen() => _invoke('openCallScreen');
   Future<void> missedSeen() => _invoke('missedSeen');
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:medut/medut.dart' as sdk;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../core/accounts.dart';
 import '../core/db.dart';
@@ -188,6 +189,9 @@ class DesktopEngine {
     _started = true;
     _db = db;
     NativeBridge.instance.host = handle;
+    try {
+      EngineLog.init((await getApplicationSupportDirectory()).path);
+    } catch (_) {} // tests: no folder
     await repo.load();
     try {
       final s = await sdk.Medut.start(config: _medutConfig(), libPath: libraryPath());
@@ -320,6 +324,11 @@ class DesktopEngine {
         await _syncSubscriptions();
       case 'getLog':
         return EngineLog.read(args['kind'] as String? ?? 'conn', (args['since'] as num? ?? 0).toInt());
+      case 'fullLog':
+        return EngineLog.full();
+      case 'clearLog':
+        EngineLog.clear();
+        pushState();
       case 'openCallScreen':
         if (calls.isNotEmpty) hooks.showCall();
       case 'missedSeen':
@@ -707,7 +716,7 @@ class DesktopEngine {
         ac.lostCheck = null;
         if (!calls.contains(ac) || ac.phase != Phase.active || !lostTooLong(ac.lostSince, DateTime.now())) return;
         EngineLog.conn('call ${ac.id}: no audio for ${lostGrace.inSeconds}s, hanging up');
-        await hangup(ac);
+        await hangup(ac, why: 'no audio for ${lostGrace.inSeconds}s');
         _notice(config.label('callLost', 'The call with {name} dropped: the connection was lost.', {'name': ac.title}));
         hooks.callLost(ac.title, ac.number, config.label('callLostTitle', 'Call dropped'));
       });
@@ -780,7 +789,7 @@ class DesktopEngine {
     _codeCall = ac;
     // The PBX hangs up after its announcement; if it does not, we do.
     ac.backstop = Timer(const Duration(seconds: 20), () {
-      if (calls.contains(ac)) unawaited(hangup(ac));
+      if (calls.contains(ac)) unawaited(hangup(ac, why: 'feature code still up after its announcement'));
     });
   }
 
@@ -939,7 +948,7 @@ class DesktopEngine {
         // We followed a transfer and the new party answered: the old leg goes.
         final old = ac.replaces;
         ac.replaces = null;
-        if (old != null && calls.contains(old)) await hangup(old);
+        if (old != null && calls.contains(old)) await hangup(old, why: 'replaced by the transferred call');
         if (first && config.recordingMode == 'always' && ac.runtime.cfg.recordCalls && !ac.recording) {
           await _toggleRecord(ac);
         }
@@ -1069,7 +1078,7 @@ class DesktopEngine {
     if (w == null) return;
     if (endCurrent) {
       for (final other in calls.toList()) {
-        if (other != w) await hangup(other);
+        if (other != w) await hangup(other, why: 'end & answer');
       }
     }
     await answer(w);
@@ -1125,7 +1134,7 @@ class DesktopEngine {
         await _completeTransfer();
       case 'cancelTransfer':
         final consult = calls.where((c) => c.transferOf != null).firstOrNull;
-        if (consult != null) await hangup(consult);
+        if (consult != null) await hangup(consult, why: 'back to the caller');
       case 'transferBlind':
         final target = (args['target'] as String? ?? '').trim();
         if (focused != null && target.isNotEmpty) await _refer(focused!, target);
@@ -1163,7 +1172,9 @@ class DesktopEngine {
     await _quiet(() => ac.call.reject(statusCode: code, reason: code == 486 ? 'Busy Here' : 'Decline'));
   }
 
-  Future<void> hangup(ActiveCall ac) async {
+  /// Ends [ac] from this side; [why] goes in the connection log, so every local end has a cause.
+  Future<void> hangup(ActiveCall ac, {String why = 'hang-up button'}) async {
+    EngineLog.conn('hanging up ${ac.id}: $why');
     ac.endedLocally = true;
     // Close the recording while the call still exists: once it has ended
     // the SDK has freed it.
@@ -1288,7 +1299,7 @@ class DesktopEngine {
   void _armBackstop(ActiveCall ac) {
     ac.backstop?.cancel();
     ac.backstop = Timer(const Duration(seconds: 20), () {
-      if (calls.contains(ac) && ac.transferring) unawaited(hangup(ac));
+      if (calls.contains(ac) && ac.transferring) unawaited(hangup(ac, why: 'transfer not confirmed in time'));
     });
   }
 
@@ -1301,7 +1312,7 @@ class DesktopEngine {
     if (consult == null || original == null) return;
     if (consult.phase == Phase.outgoing || consult.phase == Phase.incoming) {
       consult.transferOf = null; // its end must not take the caller off hold
-      await hangup(consult);
+      await hangup(consult, why: 'consulted party not answering; blind transfer instead');
       await _refer(original, consult.number);
     } else {
       original.transferring = true;
@@ -1345,7 +1356,7 @@ class DesktopEngine {
         // person as a plain transfer instead.
         ac.semiTried = true;
         consult.transferOf = null;
-        unawaited(hangup(consult).then((_) => _refer(ac, consult.number)));
+        unawaited(hangup(consult, why: 'attended transfer refused; plain transfer instead').then((_) => _refer(ac, consult.number)));
         return;
       }
       ac.transferring = false;

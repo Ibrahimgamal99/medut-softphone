@@ -226,6 +226,7 @@ object PhoneEngine {
         if (started) return
         started = true
         app = context.applicationContext
+        EngineLog.init(app)
         config = EngineConfig.load(app)
         repo = AccountRepository(app)
         history = HistoryWriter(app)
@@ -598,7 +599,7 @@ object PhoneEngine {
                 if (!calls.contains(ac) || ac.phase != Phase.ACTIVE) return@Runnable
                 if (!Recovery.lostTooLong(ac.lostSince, SystemClock.elapsedRealtime())) return@Runnable
                 EngineLog.conn("call ${ac.id}: no audio for ${Recovery.LOST_GRACE_MS / 1000}s, hanging up")
-                hangup(ac)
+                hangup(ac, "no audio for ${Recovery.LOST_GRACE_MS / 1000}s")
                 val who = ac.title
                 notice(config.label("callLost", "The call with {name} dropped: the connection was lost.", "name" to who))
                 CallNotifications.showCallLost(app, who, ac.number, config.label("callLostTitle", "Call dropped"),
@@ -782,7 +783,7 @@ object PhoneEngine {
         ac.featureCode = true
         codeCall = ac
         // The PBX hangs up after its announcement; if it does not, we do.
-        val backstop = Runnable { if (calls.contains(ac)) hangup(ac) }
+        val backstop = Runnable { if (calls.contains(ac)) hangup(ac, "feature code still up after its announcement") }
         ac.backstop = backstop
         main.postDelayed(backstop, 20_000)
     }
@@ -1111,7 +1112,7 @@ object PhoneEngine {
                 // We followed a transfer and the new party answered: the old leg goes.
                 val old = ac.replaces
                 ac.replaces = null
-                if (old != null && calls.contains(old)) hangup(old)
+                if (old != null && calls.contains(old)) hangup(old, "replaced by the transferred call")
                 if (first && config.recordingMode == "always" && ac.runtime.cfg.recordCalls && !ac.recording) toggleRecord(ac)
             }
             dev.medut.CallState.HELD -> ac.phase = Phase.HELD
@@ -1261,7 +1262,7 @@ object PhoneEngine {
             "answer" -> ac?.let(::answer)
             "decline" -> ac?.let { decline(it, 603) }
             "busy" -> ac?.let { decline(it, 486) }
-            "hangup" -> ac?.let(::hangup)
+            "hangup" -> ac?.let { hangup(it) }
             "mute", "unmute" -> ac?.let { setMute(it, name == "mute") }
             "toggleMute" -> ac?.let { setMute(it, !it.muted) }
             "hold" -> ac?.let(::hold)
@@ -1325,7 +1326,7 @@ object PhoneEngine {
     private fun acceptWaiting(endCurrent: Boolean) {
         val w = waitingCall() ?: return
         EngineLog.conn("call waiting: ${if (endCurrent) "ending" else "holding"} the call and answering ${w.number}")
-        if (endCurrent) for (other in calls.toList()) if (other !== w) hangup(other)
+        if (endCurrent) for (other in calls.toList()) if (other !== w) hangup(other, "end & answer")
         answer(w)
     }
 
@@ -1359,7 +1360,9 @@ object PhoneEngine {
         runCatching { ac.call.reject(code, if (code == 486) "Busy Here" else "Decline") }
     }
 
-    fun hangup(ac: ActiveCall) {
+    /** Ends [ac] from this side; [why] goes in the connection log, so every local end has a cause. */
+    fun hangup(ac: ActiveCall, why: String = "hang-up button") {
+        EngineLog.conn("hanging up ${ac.id}: $why")
         ac.endedLocally = true
         // Close the recording while the call still exists: once it has ended
         // the SDK has freed it.
@@ -1593,7 +1596,7 @@ object PhoneEngine {
 
     private fun armBackstop(ac: ActiveCall) {
         ac.backstop?.let(main::removeCallbacks)
-        val r = Runnable { if (calls.contains(ac) && ac.transferring) hangup(ac) }
+        val r = Runnable { if (calls.contains(ac) && ac.transferring) hangup(ac, "transfer not confirmed in time") }
         ac.backstop = r
         main.postDelayed(r, 20_000)
     }
@@ -1623,7 +1626,7 @@ object PhoneEngine {
         val original = consult.transferOf ?: return
         if (consult.phase == Phase.OUTGOING || consult.phase == Phase.INCOMING) {
             consult.transferOf = null // its end must not take the caller off hold
-            hangup(consult)
+            hangup(consult, "consulted party not answering; blind transfer instead")
             refer(original, consult.number)
         } else {
             original.transferring = true
@@ -1670,7 +1673,7 @@ object PhoneEngine {
                 // same person as a plain transfer instead.
                 ac.semiTried = true
                 consult.transferOf = null
-                hangup(consult)
+                hangup(consult, "attended transfer refused; plain transfer instead")
                 refer(ac, consult.number)
                 return
             }

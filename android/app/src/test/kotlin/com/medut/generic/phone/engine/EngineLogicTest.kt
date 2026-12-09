@@ -285,4 +285,16 @@ class EngineLogicTest {
         assertFalse(Recovery.lostTooLong(50_000, 109_999))
         assertTrue(Recovery.lostTooLong(50_000, 110_000))
     }
+
+    @Test
+    fun theLogKeepsNamesButNeverSecrets() {
+        val out = EngineLog.redact("Authorization: Digest username=\"201\", nonce=\"abc123\", response=\"d41d8cd98f00\"")
+        assertTrue(out.contains("username=\"201\""))
+        assertTrue(out.contains("response=\"***\""))
+        assertFalse(out.contains("d41d8cd98f00"))
+        assertFalse(out.contains("abc123"))
+        assertEquals("password=***;user=201", EngineLog.redact("password=hunter2;user=201"))
+        assertEquals("Authorization: Bearer ***", EngineLog.redact("Authorization: Bearer abcdefghijkl"))
+        assertEquals("Office: registered", EngineLog.redact("Office: registered"))
+    }
 }

@@ -100,8 +100,29 @@ object CallState {
         listeners.remove(l)
     }
 
+    /** A debug build's preview is on screen (CallPreviewActivity): the engine's idle snapshots wait. */
+    @Volatile
+    var previewing = false
+        private set
+
+    /**
+     * Debug builds: shows [raw] on the call screen as if the engine had sent
+     * it, with no ringtone, notification or service. An idle one ends it.
+     */
+    fun preview(raw: Map<String, Any?>) {
+        val next = CallSnapshot(raw)
+        previewing = next.isLive
+        latest = next
+        listeners.toList().forEach { it(next) }
+    }
+
     /** Called on the main thread with each snapshot from the engine. */
     fun update(raw: Map<String, Any?>) {
+        if (previewing) {
+            // A real call ends the preview; anything else leaves it up.
+            if (!CallSnapshot(raw).isLive) return
+            previewing = false
+        }
         val prev = latest
         val next = CallSnapshot(raw)
         latest = next

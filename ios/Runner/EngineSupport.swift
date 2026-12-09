@@ -683,6 +683,11 @@ enum Recordings {
 
 /// The connection log and the SIP trace (Settings → Diagnostics), with
 /// sequence numbers so Flutter fetches only what it has not seen.
+/// The two logs Settings shows: the connection log and the SIP trace, as
+/// EngineLog.kt keeps them. Every line is redacted first ([redact]):
+/// passwords, digest answers and tokens never reach the screen, the file or
+/// a shared log. Both are also written to Application Support/logs/medut.log
+/// (and one older file, 1 MB each) every 2 s; the file stays on the phone.
 enum EngineLog {
   private final class Ring {
     let max: Int
@@ -696,22 +701,59 @@ enum EngineLog {
     }
   }
 
-  private static let conn = Ring(500)
+  private static let conn = Ring(1000)
   private static let sip = Ring(400)
   private static let lock = NSLock()
+  private static var unwritten = ""
+  private static let queue = DispatchQueue(label: "medut.log")
+  private static var timer: DispatchSourceTimer?
+  private static let maxFileBytes = 1024 * 1024
 
-  static func conn(_ line: String) {
+  private static let dir: URL? = {
+    guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+    let d = base.appendingPathComponent("logs", isDirectory: true)
+    try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    return d
+  }()
+
+  private static func stamp(_ format: String) -> String {
     let f = DateFormatter()
-    f.dateFormat = "HH:mm:ss"
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = format
+    return f.string(from: Date())
+  }
+
+  /// At engine start: write the file every 2 s from now on.
+  static func start() {
     lock.lock()
     defer { lock.unlock() }
-    conn.add("\(f.string(from: Date()))  \(line)")
+    guard timer == nil else { return }
+    let t = DispatchSource.makeTimerSource(queue: queue)
+    t.schedule(deadline: .now() + 2, repeating: 2)
+    t.setEventHandler { flush() }
+    t.resume()
+    timer = t
+  }
+
+  static func conn(_ line: String) {
+    let clean = redact(line.trimmingCharacters(in: .whitespacesAndNewlines))
+    lock.lock()
+    defer { lock.unlock() }
+    conn.add("\(stamp("HH:mm:ss"))  \(clean)")
+    toFile("CONN", clean)
   }
 
   static func sip(_ entry: String) {
+    let clean = redact(entry.trimmingCharacters(in: .whitespacesAndNewlines))
     lock.lock()
     defer { lock.unlock() }
-    sip.add(entry)
+    sip.add(clean)
+    toFile("SIP ", clean)
+  }
+
+  /// Under the lock.
+  private static func toFile(_ tag: String, _ text: String) {
+    unwritten += "\(stamp("yyyy-MM-dd HH:mm:ss.SSS")) \(tag) \(text.replacingOccurrences(of: "\n", with: "\n    "))\n"
   }
 
   static func seq(_ kind: String) -> Int {
@@ -726,6 +768,71 @@ enum EngineLog {
     let r = kind == "sip" ? sip : conn
     let reset = since <= 0 || since > r.seq || r.seq - since > r.lines.count
     return ["seq": r.seq, "lines": reset ? r.lines : Array(r.lines.suffix(r.seq - since)), "reset": reset]
+  }
+
+  /// Everything in the files, oldest first, with what is not written yet.
+  static func full() -> String {
+    queue.sync { flush() }
+    guard let d = dir else { return "" }
+    return ["medut.log.1", "medut.log"].map {
+      (try? String(contentsOf: d.appendingPathComponent($0), encoding: .utf8)) ?? ""
+    }.joined()
+  }
+
+  /// Both logs, on screen and in the files.
+  static func clear() {
+    lock.lock()
+    conn.lines.removeAll()
+    sip.lines.removeAll()
+    conn.seq += 1
+    sip.seq += 1
+    unwritten = ""
+    lock.unlock()
+    queue.async {
+      guard let d = dir else { return }
+      for f in ["medut.log", "medut.log.1"] { try? FileManager.default.removeItem(at: d.appendingPathComponent(f)) }
+    }
+  }
+
+  /// On [queue]: append what is pending, moving the full file aside first.
+  private static func flush() {
+    lock.lock()
+    let batch = unwritten
+    unwritten = ""
+    lock.unlock()
+    guard !batch.isEmpty, let d = dir, let data = batch.data(using: .utf8) else { return }
+    let file = d.appendingPathComponent("medut.log"), old = d.appendingPathComponent("medut.log.1")
+    let fm = FileManager.default
+    let size = (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+    if size + data.count > maxFileBytes {
+      try? fm.removeItem(at: old)
+      try? fm.moveItem(at: file, to: old)
+    }
+    if let h = try? FileHandle(forWritingTo: file) {
+      h.seekToEndOfFile()
+      h.write(data)
+      try? h.close()
+    } else {
+      try? data.write(to: file)
+    }
+  }
+
+  // MARK: Redaction
+
+  /// Each keeps the name visible (that an Authorization header was there helps), never the value.
+  private static let redactions: [(NSRegularExpression, String)] = [
+    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key)("?\s*[:=]\s*"?)([^\s",;})]+)"#, "$1$2***"),
+    (#"(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]{8,}"#, "$1 ***"),
+    (#"(response|nonce|cnonce|opaque)="([^"]*)""#, "$1=\"***\""),
+    (#"eyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]+"#, "<jwt>"),
+  ].compactMap { p, r in (try? NSRegularExpression(pattern: p, options: [.caseInsensitive])).map { ($0, r) } }
+
+  static func redact(_ text: String) -> String {
+    var out = text
+    for (re, template) in redactions {
+      out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: template)
+    }
+    return out
   }
 }
 

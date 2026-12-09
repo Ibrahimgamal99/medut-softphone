@@ -113,6 +113,13 @@ object NativeBridge {
                     "getLog" -> result.success(
                         EngineLog.read(call.argument<String>("kind") ?: "conn", (call.argument<Number>("since") ?: 0).toLong()),
                     )
+                    // The file reads off the main thread: it can be 2 MB.
+                    "fullLog" -> Thread { val text = EngineLog.full(); main.post { result.success(text) } }.start()
+                    "clearLog" -> {
+                        EngineLog.clear()
+                        engine.pushState()
+                        result.success(null)
+                    }
                     "openCallScreen" -> {
                         if (engine.calls.isNotEmpty()) CallActivity.open(appContext)
                         result.success(null)

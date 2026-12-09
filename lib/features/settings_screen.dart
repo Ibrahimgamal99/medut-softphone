@@ -22,6 +22,7 @@ import '../sip/tones.dart';
 import '../ui/widgets.dart';
 import 'accounts.dart';
 import 'contacts_screen.dart' show StatusRulesScreen, officeHoursText;
+import 'log_screen.dart';
 import 'status.dart';
 import 'status_codes.dart';
 
@@ -622,7 +623,7 @@ class DiagnosticsScreen extends ConsumerWidget {
             tint: t.info,
             title: 'connectionLog'.tr(),
             subtitle: 'logLines'.tr(namedArgs: {'n': '${sip.connLog.length}'}),
-            onTap: () => open(LogScreen(title: 'connectionLog'.tr(), read: (r) => r.read(sipProvider).connLog)),
+            onTap: () => open(const LogScreen(source: 'conn')),
           ),
           _switch(context, Icons.swap_vert, t.purple, 'sipTrace'.tr(), 'restartNote'.tr(), s.traceSip, (v) => s.traceSip = v),
           SettingsTile(
@@ -630,7 +631,7 @@ class DiagnosticsScreen extends ConsumerWidget {
             tint: t.purple,
             title: 'sipLog'.tr(),
             subtitle: 'logLines'.tr(namedArgs: {'n': '${sip.sipLog.length}'}),
-            onTap: () => open(LogScreen(title: 'sipLog'.tr(), read: (r) => r.read(sipProvider).sipLog)),
+            onTap: () => open(const LogScreen(source: 'sip')),
           ),
         ]),
         SettingsSection(title: 'about'.tr(), children: [
@@ -681,52 +682,6 @@ class _PermissionTileState extends State<_PermissionTile> {
                 if (mounted) setState(() => _granted = s.isGranted);
               },
               child: Text('grant'.tr()),
-            ),
-    );
-  }
-}
-
-/// SIP messages, or the connection log, for troubleshooting a PBX.
-class LogScreen extends ConsumerWidget {
-  const LogScreen({super.key, required this.title, required this.read});
-  final String title;
-  final List<String> Function(WidgetRef ref) read;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = context.t;
-    ref.watch(sipProvider);
-    final log = read(ref).reversed.toList();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        actions: [
-          IconButton(
-            tooltip: 'share'.tr(),
-            icon: const Icon(Icons.ios_share),
-            onPressed: log.isEmpty
-                ? null
-                : () async {
-                    final name = 'medut-sip-${DateTime.now().millisecondsSinceEpoch}.log';
-                    final text = log.reversed.join('\n\n');
-                    if (isDesktop) {
-                      await saveTextAs(name, text);
-                      return;
-                    }
-                    final f = File('${(await getTemporaryDirectory()).path}/$name');
-                    await f.writeAsString(text);
-                    await Share.shareXFiles([XFile(f.path)]);
-                  },
-          ),
-        ],
-      ),
-      body: log.isEmpty
-          ? Center(child: Text('emptyLog'.tr(), style: TextStyle(color: t.text2)))
-          : ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: log.length,
-              separatorBuilder: (_, _) => Divider(color: t.border),
-              itemBuilder: (_, i) => SelectableText(log[i], style: mono(context, size: 11, color: t.text)),
             ),
     );
   }
