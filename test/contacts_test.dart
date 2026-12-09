@@ -32,7 +32,7 @@ class _FakeDb extends ChangeNotifier implements LocalDb {
 }
 
 void main() {
-  Future<AppSettings> pump(WidgetTester tester, {Set<String> favourites = const {}}) async {
+  Future<AppSettings> pump(WidgetTester tester, {Set<String> favourites = const {}, List<PhoneContact> book = const []}) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'), (_) async => null);
     // No native engine in tests: every call answers null.
@@ -52,7 +52,9 @@ void main() {
         settingsProvider.overrideWith((_) => settings),
         accountsProvider.overrideWith((_) => store),
         dbProvider.overrideWith((_) => db),
-        contactsProvider.overrideWith((_) => ContactsService()),
+        contactsProvider.overrideWith((_) => ContactsService()
+          ..contacts = book
+          ..permitted = book.isNotEmpty),
         sipProvider.overrideWith((_) => sip),
       ],
       child: MaterialApp(
@@ -83,5 +85,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Reception'), findsOneWidget);
     expect(find.text('Sara Adel'), findsNothing);
+  });
+
+  testWidgets('the letter strip jumps to a letter, its heading at the top', (tester) async {
+    final names = [
+      for (final l in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''))
+        for (var i = 0; i < 4; i++) '$l${'abcdefghij'[i]} Person',
+    ];
+    await pump(tester, book: [for (var i = 0; i < names.length; i++) PhoneContact(names[i], ['0100${1000000 + i}'])]);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LetterStrip), findsOneWidget);
+    final strip = tester.widget<LetterStrip>(find.byType(LetterStrip));
+    expect(strip.letters.first, 'A');
+    expect(strip.letters.last, 'Z');
+    strip.onLetter('Q');
+    await tester.pump();
+    await tester.pump();
+    final heading = find.text('Q');
+    expect(heading, findsWidgets);
+    final listTop = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    expect(tester.getTopLeft(heading.first).dy - listTop, inInclusiveRange(0, 14));
+    expect(find.text('Qa Person'), findsOneWidget);
   });
 }

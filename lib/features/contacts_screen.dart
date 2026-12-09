@@ -34,11 +34,46 @@ class ContactsScreen extends ConsumerStatefulWidget {
 
 class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   final _search = TextEditingController();
+  final _scroll = ScrollController();
+
+  /// For the letter strip: what is above the address book, one letter's
+  /// heading and one person's row, as last laid out; each heading by letter.
+  final _topKey = GlobalKey();
+  final _headKey = GlobalKey();
+  final _rowKey = GlobalKey();
+  final _letterKeys = <String, GlobalKey>{};
+  double _headHeight = 30, _rowHeight = 62;
+
+  /// The heights of the first heading and row, while they are built.
+  void _measure() {
+    _headHeight = _headKey.currentContext?.size?.height ?? _headHeight;
+    _rowHeight = _rowKey.currentContext?.size?.height ?? _rowHeight;
+  }
 
   @override
   void dispose() {
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  /// The address book from [letter] on, at the top. Headings and rows each
+  /// have one height, so the place is worked out; the heading, once built,
+  /// is then lined up exactly.
+  void _jumpTo(String letter, List<(String, PhoneContact?)> entries) {
+    final at = entries.indexWhere((e) => e.$2 == null && e.$1 == letter);
+    if (at < 0 || !_scroll.hasClients) return;
+    _measure();
+    final head = _headHeight, row = _rowHeight;
+    var y = _topKey.currentContext?.size?.height ?? 0;
+    for (final e in entries.take(at)) {
+      y += e.$2 == null ? head : row;
+    }
+    _scroll.jumpTo(y.clamp(0.0, _scroll.position.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _letterKeys[letter]?.currentContext;
+      if (c != null && c.mounted) unawaited(Scrollable.ensureVisible(c));
+    });
   }
 
   @override
@@ -103,9 +138,20 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                 : contacts.contacts.where((c) => matchesQuery(q, [c.name, ...c.numbers])).toList();
             final nothing = q.isNotEmpty && system.isEmpty && phone.isEmpty;
 
-            return CustomScrollView(slivers: [
+            // The address book as headings and rows, A to Z.
+            final entries = <(String, PhoneContact?)>[];
+            for (final c in phone) {
+              final letter = c.name.isEmpty ? '#' : c.name.characters.first.toUpperCase();
+              if (entries.isEmpty || entries.last.$1 != letter) entries.add((letter, null));
+              entries.add((letter, c));
+            }
+            final letters = [for (final e in entries) if (e.$2 == null) e.$1];
+            final strip = q.isEmpty && phone.length >= 15 && letters.length > 1;
+            if (strip) WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+
+            final list = CustomScrollView(controller: _scroll, slivers: [
               SliverToBoxAdapter(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                child: Column(key: _topKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (q.isEmpty) const _YouLine(),
                   if (favourites.isNotEmpty)
                     SizedBox(
@@ -152,18 +198,23 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                 ]),
               ),
               SliverList.builder(
-                itemCount: phone.length,
+                itemCount: entries.length,
                 itemBuilder: (context, i) {
-                  final c = phone[i];
-                  final letter = c.name.isEmpty ? '#' : c.name.characters.first.toUpperCase();
-                  final first = i == 0 || (phone[i - 1].name.isEmpty ? '#' : phone[i - 1].name.characters.first.toUpperCase()) != letter;
-                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    if (first)
-                      Padding(
+                  final (letter, c) = entries[i];
+                  if (c == null) {
+                    final key = _letterKeys.putIfAbsent(letter, GlobalKey.new);
+                    return KeyedSubtree(
+                      key: i == 0 ? _headKey : null, // the list always starts with a heading
+                      child: Padding(
+                        key: key,
                         padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 20, 0),
                         child: Text(letter, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: t.accentText)),
                       ),
-                    _PersonRow(
+                    );
+                  }
+                  return KeyedSubtree(
+                    key: i == 1 ? _rowKey : null,
+                    child: _PersonRow(
                       name: c.name,
                       number: c.numbers.first,
                       subtitle: c.numbers.length > 1 ? 'nNumbers'.plural(c.numbers.length) : c.numbers.first,
@@ -172,10 +223,15 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                           ? () => showPersonSheet(context, number: c.numbers.first, numbers: c.numbers, name: c.name)
                           : null,
                     ),
-                  ]);
+                  );
                 },
               ),
               const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+            ]);
+            if (!strip) return list;
+            return Row(children: [
+              Expanded(child: list),
+              LetterStrip(letters: letters, onLetter: (l) => _jumpTo(l, entries)),
             ]);
           },
         ),
@@ -795,4 +851,53 @@ Future<String?> _askName(BuildContext context, String suggested) async {
   );
   final t = name?.trim() ?? '';
   return t.isEmpty ? null : t;
+}
+
+/// The A–Z strip at the end of the address book: tap or drag along it to
+/// jump to a letter.
+class LetterStrip extends StatelessWidget {
+  const LetterStrip({super.key, required this.letters, required this.onLetter});
+  final List<String> letters;
+  final ValueChanged<String> onLetter;
+
+  void _hit(BuildContext context, Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || letters.isEmpty) return;
+    final y = box.globalToLocal(global).dy - 8;
+    final i = (y / (box.size.height - 16) * letters.length).floor().clamp(0, letters.length - 1);
+    onLetter(letters[i]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (d) => _hit(context, d.globalPosition),
+        onVerticalDragUpdate: (d) => _hit(context, d.globalPosition),
+        child: SizedBox(
+          width: 24,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              for (final l in letters)
+                Flexible(
+                  child: Semantics(
+                    button: true,
+                    label: l,
+                    onTap: () => onLetter(l),
+                    child: FittedBox(
+                      child: Text(l, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: t.accentText)),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -28,6 +28,7 @@ import '../sip/sip_service.dart';
 import '../ui/widgets.dart';
 import 'chat.dart';
 import 'dialer.dart';
+import 'history_filter.dart';
 import 'status.dart';
 
 enum _Filter { all, missed, recorded, messages }
@@ -91,6 +92,13 @@ class ActivityScreen extends ConsumerStatefulWidget {
 
 class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   _Filter _filter = _Filter.all;
+
+  /// Direction, days and order, behind the filter button.
+  HistoryFilter _more = const HistoryFilter();
+
+  /// How many calls are read: a page more each time the list nears its end.
+  static const _page = 300;
+  int _limit = _page;
   bool _searching = false;
   final _search = TextEditingController();
 
@@ -111,7 +119,99 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         _search.clear();
       });
 
-  Future<(List<CallRecord>, List<ChatMessage>)> _load(LocalDb db) async => (await db.calls(), await db.messages());
+  Future<(List<CallRecord>, List<ChatMessage>)> _load(LocalDb db) async => (await db.calls(limit: _limit), await db.messages());
+
+  /// The next page of calls, once per page.
+  void _more300(int loaded) {
+    if (loaded < _limit) return; // all of them are here
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && loaded >= _limit) setState(() => _limit += _page);
+    });
+  }
+
+  Future<void> _openFilters() => showFormPanel<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        maxWidth: 460,
+        builder: (ctx) => StatefulBuilder(builder: (ctx, setPanel) {
+          final t = ctx.t;
+          void update(HistoryFilter f) {
+            setState(() => _more = f);
+            setPanel(() {});
+          }
+
+          Widget label(String text) => Padding(
+                padding: const EdgeInsets.only(top: 14, bottom: 8),
+                child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.text2)),
+              );
+          Widget chip(String text, bool on, VoidCallback onTap) => ChoiceChip(
+                label: Text(text),
+                selected: on,
+                showCheckmark: false,
+                selectedColor: t.accentSoft,
+                labelStyle: TextStyle(fontWeight: FontWeight.w600, color: on ? t.accentText : t.text),
+                onSelected: (_) => onTap(),
+              );
+          final r = _more.range;
+          final days = r == null
+              ? 'anyDay'.tr()
+              : '${DateFormat.MMMd(ctx.locale.toString()).format(r.start)} – ${DateFormat.MMMd(ctx.locale.toString()).format(r.end)}';
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('historyFilters'.tr(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                label('direction'.tr()),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  chip('filterAll'.tr(), _more.direction == null, () => update(_more.copyWith(direction: () => null))),
+                  chip('incoming'.tr(), _more.direction == CallDirection.incoming,
+                      () => update(_more.copyWith(direction: () => CallDirection.incoming))),
+                  chip('outgoing'.tr(), _more.direction == CallDirection.outgoing,
+                      () => update(_more.copyWith(direction: () => CallDirection.outgoing))),
+                ]),
+                label('days'.tr()),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.date_range, size: 18),
+                      label: Text(days, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onPressed: () async {
+                        final now = DateTime.now();
+                        final picked = await showDateRangePicker(
+                          context: ctx,
+                          firstDate: DateTime(now.year - 5),
+                          lastDate: now,
+                          initialDateRange: _more.range,
+                        );
+                        if (picked != null) update(_more.copyWith(range: () => picked));
+                      },
+                    ),
+                  ),
+                  if (r != null)
+                    IconButton(tooltip: 'clear'.tr(), icon: const Icon(Icons.close), onPressed: () => update(_more.copyWith(range: () => null))),
+                ]),
+                label('order'.tr()),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  chip('newestFirst'.tr(), !_more.oldestFirst, () => update(_more.copyWith(oldestFirst: false))),
+                  chip('oldestFirst'.tr(), _more.oldestFirst, () => update(_more.copyWith(oldestFirst: true))),
+                ]),
+                const SizedBox(height: 18),
+                Row(children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: _more.active == 0 ? null : () => update(const HistoryFilter()),
+                      child: Text('resetFilters'.tr()),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx), child: Text('done'.tr()))),
+                ]),
+              ]),
+            ),
+          );
+        }),
+      );
 
   String _title(PersonDay g, ContactsService contacts) {
     for (final c in g.calls) {
@@ -196,6 +296,14 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   ),
                   StatusPill(compact: MediaQuery.sizeOf(context).width < 420),
                   const SizedBox(width: 8),
+                  Badge(
+                    isLabelVisible: _more.active > 0,
+                    label: Text('${_more.active}'),
+                    backgroundColor: t.accent,
+                    textColor: t.onAccent,
+                    child: RoundIcon(icon: Icons.tune, size: 40, tooltip: 'historyFilters'.tr(), onTap: _openFilters),
+                  ),
+                  const SizedBox(width: 8),
                   RoundIcon(icon: Icons.search, size: 40, tooltip: 'search'.tr(), onTap: () => setState(() => _searching = true)),
                 ]),
         ),
@@ -212,8 +320,10 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
             future: _load(db),
             builder: (_, s) {
               final (allCalls, allMessages) = s.data ?? (const <CallRecord>[], const <ChatMessage>[]);
-              var calls = allCalls.where((c) => !_deleted.contains(c.id)).toList();
-              var messages = allMessages;
+              // The chosen days may reach past what is read: the next page.
+              if (s.hasData && _more.needsOlder(allCalls, _limit)) _more300(allCalls.length);
+              var calls = _more.calls(allCalls.where((c) => !_deleted.contains(c.id)).toList());
+              var messages = _more.messages(allMessages);
               switch (_filter) {
                 case _Filter.all:
                   break;
@@ -227,6 +337,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   calls = const [];
               }
               var groups = groupByPerson(calls, messages);
+              if (_more.oldestFirst) groups = groups.reversed.toList();
               if (query.isNotEmpty) {
                 groups = groups
                     .where((g) => matchesQuery(query, [_title(g, contacts), g.number, for (final m in g.messages) m.body]))
@@ -240,19 +351,34 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   text: (query.isNotEmpty ? 'noMatches' : (_filter == _Filter.messages ? 'noMessages' : 'noActivity')).tr(),
                 );
               }
-              final rows = <Widget>[];
-              DateTime? lastDay;
+              // One group per day, its date pinned on top while its rows scroll.
+              final days = <(DateTime, List<PersonDay>)>[];
               for (final g in groups) {
-                if (g.day != lastDay) {
-                  rows.add(Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 20, 4),
-                    child: Text(_dayLabel(g.day), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.text2)),
-                  ));
-                  lastDay = g.day;
-                }
-                rows.add(_swipeable(g, _title(g, contacts), manyAccounts));
+                if (days.isEmpty || days.last.$1 != g.day) days.add((g.day, []));
+                days.last.$2.add(g);
               }
-              return ListView(padding: EdgeInsets.only(bottom: _filter == _Filter.messages ? 88 : 16), children: rows);
+              final headerHeight = MediaQuery.textScalerOf(context).scale(12.5) * 1.4 + 16;
+              return NotificationListener<ScrollNotification>(
+                // Near the end: read the next page of calls.
+                onNotification: (n) {
+                  if (n.metrics.extentAfter < 600) _more300(allCalls.length);
+                  return false;
+                },
+                child: CustomScrollView(slivers: [
+                  for (final (day, rows) in days)
+                    SliverMainAxisGroup(slivers: [
+                      SliverPersistentHeader(
+                        pinned: true,
+                        delegate: _DayHeader(_dayLabel(day), headerHeight, t.bg, t.text2),
+                      ),
+                      SliverList.builder(
+                        itemCount: rows.length,
+                        itemBuilder: (_, i) => _swipeable(rows[i], _title(rows[i], contacts), manyAccounts),
+                      ),
+                    ]),
+                  SliverPadding(padding: EdgeInsets.only(bottom: _filter == _Filter.messages ? 88 : 16)),
+                ]),
+              );
             },
           ),
           if (_filter == _Filter.messages)
@@ -312,6 +438,31 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: g.number))), danger: false),
         if (g.calls.isNotEmpty) (Icons.delete_outline, 'delete'.tr(), () => _delete(g), danger: true),
       ]));
+}
+
+/// A day's date over its rows, pinned at the top while they scroll by.
+class _DayHeader extends SliverPersistentHeaderDelegate {
+  _DayHeader(this.label, this.height, this.bg, this.color);
+  final String label;
+  final double height;
+  final Color bg, color;
+
+  @override
+  double get minExtent => height;
+
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => Container(
+        color: bg,
+        alignment: AlignmentDirectional.bottomStart,
+        padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 20, 4),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color)),
+      );
+
+  @override
+  bool shouldRebuild(_DayHeader old) => old.label != label || old.height != height || old.bg != bg || old.color != color;
 }
 
 /// All · Missed · Recorded · Messages on one pill track.
