@@ -22,6 +22,11 @@ class PagesOverHome extends NavigatorObserver {
 
   bool _page(Route<dynamic>? r) => r is PageRoute && r.opaque;
 
+  /// Open menus (pickers, right-click, "more" and drop-down menus) close when
+  /// the window loses focus or turns into a call card, as a computer's own
+  /// menus do; dialogs and forms stay.
+  void closeMenus() => navigator?.popUntil((r) => !(r is PopupRoute && r is! RawDialogRoute && r is! ModalBottomSheetRoute));
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     if (_page(route)) _pages.add(route);

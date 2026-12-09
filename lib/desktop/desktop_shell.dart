@@ -17,6 +17,7 @@ import '../core/settings.dart';
 import '../sip/native_bridge.dart';
 import '../sip/sip_service.dart';
 import 'call_links.dart';
+import 'desktop_frame.dart';
 import 'engine.dart';
 
 /// How the window is shown: the app, or the small always-on-top card a call
@@ -143,7 +144,10 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   void onWindowFocus() => _focused = true;
 
   @override
-  void onWindowBlur() => _focused = false;
+  void onWindowBlur() {
+    _focused = false;
+    DesktopFrame.pages.closeMenus();
+  }
 
   @override
   void onWindowClose() => unawaited(_close());
@@ -257,6 +261,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   Future<void> _enterMini() async {
     if (mode.value != WindowMode.normal || _engine.calls.isEmpty) return;
     _miniFrom = await windowManager.getBounds();
+    DesktopFrame.pages.closeMenus();
     mode.value = WindowMode.mini;
     callOpen.value = true;
     await windowManager.setMinimumSize(const Size(260, 64));
@@ -313,6 +318,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       _wasVisible = visible;
       _wasMinimized = minimized;
       _savedBounds = await windowManager.getBounds();
+      DesktopFrame.pages.closeMenus();
       mode.value = WindowMode.ringing;
       await windowManager.setMinimumSize(const Size(300, 160));
       if (minimized) await windowManager.restore();

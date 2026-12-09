@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/desktop/desktop_frame.dart';
@@ -46,5 +48,32 @@ void main() {
     pages.didPop(settings, dialog);
     await Future<void>.delayed(Duration.zero);
     expect(pages.covered.value, isFalse);
+  });
+
+  testWidgets('menus close when the window loses focus; dialogs stay', (tester) async {
+    final pages = PagesOverHome();
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: key,
+      navigatorObservers: [pages],
+      home: const Scaffold(body: SizedBox()),
+    ));
+    final nav = key.currentState!;
+    unawaited(showDialog<void>(context: nav.context, builder: (_) => const AlertDialog(content: Text('a form'))));
+    await tester.pumpAndSettle();
+    unawaited(showMenu<int>(
+      context: nav.context,
+      position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+      items: const [PopupMenuItem(value: 1, child: Text('a menu item'))],
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('a menu item'), findsOneWidget);
+    pages.closeMenus();
+    await tester.pumpAndSettle();
+    expect(find.text('a menu item'), findsNothing);
+    expect(find.text('a form'), findsOneWidget);
+    pages.closeMenus(); // nothing more to close: the form stays
+    await tester.pumpAndSettle();
+    expect(find.text('a form'), findsOneWidget);
   });
 }
