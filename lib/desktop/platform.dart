@@ -14,8 +14,12 @@ bool get isDesktop => switch (defaultTargetPlatform) {
 
 /// sqflite over FFI for medut.db, on the operating system's own SQLite.
 void initDesktopSqlite() {
-  databaseFactory = createDatabaseFactoryFfi(ffiInit: _openSystemSqlite);
+  databaseFactory = systemSqlite();
 }
+
+/// A database factory on the operating system's own SQLite (also for tests:
+/// a build machine has libsqlite3.so.0 without the -devel package).
+DatabaseFactory systemSqlite() => createDatabaseFactoryFfi(ffiInit: _openSystemSqlite);
 
 /// Runs in sqflite's background isolate: libsqlite3.so.0 on Linux (the
 /// unversioned name needs the -devel package), winsqlite3.dll on Windows 10

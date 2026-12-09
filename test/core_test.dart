@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/core/accounts.dart';
 import 'package:medut_phone/core/db.dart';
 import 'package:medut_phone/core/settings.dart';
+import 'package:medut_phone/desktop/platform.dart' show systemSqlite;
 import 'package:medut_phone/sip/quality.dart';
 import 'package:medut_phone/sip/sip_service.dart';
 import 'package:medut_phone/ui/widgets.dart' show callClock;
@@ -237,8 +238,7 @@ void main() {
 
   group('history repair (schema v5)', () {
     test('swaps the two MOS, drops unmeasured figures and a missed call\'s media', () async {
-      sqfliteFfiInit();
-      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      final db = await systemSqlite().openDatabase(inMemoryDatabasePath);
       await db.execute('CREATE TABLE calls(id INTEGER PRIMARY KEY, duration INTEGER, mos REAL, mos_min REAL, mos_rx REAL, '
           'rtt REAL, jitter REAL, loss REAL, packets_lost INTEGER, codec TEXT, ice TEXT, remote_media TEXT, encryption TEXT)');
       Future<void> row(int id, List<Object?> v) => db.insert('calls', {
