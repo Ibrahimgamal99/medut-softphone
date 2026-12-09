@@ -246,4 +246,43 @@ class EngineLogicTest {
         assertEquals("", Numbers.linkTarget("no number here", fromText = true))
         assertEquals("", Numbers.linkTarget("page 12", fromText = true))
     }
+
+    @Test
+    fun theReconnectLadderStretchesAndStays() {
+        assertEquals(listOf(20_000L, 45_000L, 120_000L, 300_000L, 300_000L, 300_000L),
+            (0..5).map { Recovery.rungDelayMs(it) })
+        assertEquals(20_000L, Recovery.rungDelayMs(-1))
+    }
+
+    @Test
+    fun connectionResetsAreSpacedOut() {
+        assertTrue(Recovery.flushAllowed(null, 1_000))
+        assertFalse(Recovery.flushAllowed(10_000, 24_999))
+        assertTrue(Recovery.flushAllowed(10_000, 25_000))
+    }
+
+    @Test
+    fun aWrongPasswordIsNotRetriedHarder() {
+        assertFalse(Recovery.escalates(401))
+        assertFalse(Recovery.escalates(403))
+        assertFalse(Recovery.escalates(404))
+        assertTrue(Recovery.escalates(0))
+        assertTrue(Recovery.escalates(408))
+        assertTrue(Recovery.escalates(503))
+    }
+
+    @Test
+    fun noInviteAfterAPushResetsUnlessJustRegistered() {
+        assertEquals(Recovery.PushDeadline.EXTEND, Recovery.pushDeadline(2_000, extended = false))
+        assertEquals(Recovery.PushDeadline.FLUSH, Recovery.pushDeadline(2_000, extended = true))
+        assertEquals(Recovery.PushDeadline.FLUSH, Recovery.pushDeadline(30_000, extended = false))
+        assertEquals(Recovery.PushDeadline.FLUSH, Recovery.pushDeadline(null, extended = false))
+    }
+
+    @Test
+    fun aCallWithNoAudioForAMinuteIsGone() {
+        assertFalse(Recovery.lostTooLong(null, 100_000))
+        assertFalse(Recovery.lostTooLong(50_000, 109_999))
+        assertTrue(Recovery.lostTooLong(50_000, 110_000))
+    }
 }

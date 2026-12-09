@@ -171,6 +171,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     // Notifications and notices
     'appName', 'keepAliveConnecting', 'keepAliveOn', 'missedCall', 'missedCalls',
     'noAccount', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
+    'reconnectingStay', 'callLost', 'callLostTitle', 'callBack',
     // Call waiting
     'callWaiting', 'endAndAnswer', 'holdAndAnswer',
     'code_dndOn', 'code_dndOff', 'code_queueLogin', 'code_queueLogout',
@@ -259,6 +260,9 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
         _ => Phase.active,
       };
 
+  /// The device has a network at all (the offline banner).
+  bool online = true;
+
   void _onState(Map<String, dynamic> st) {
     final accounts = Map<String, dynamic>.from(st['accounts'] as Map? ?? const {});
     runtimes.removeWhere((id, _) => !accounts.containsKey(id));
@@ -303,6 +307,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
           e.key: PresenceStatus.values.asNameMap()[e.value] ?? PresenceStatus.unknown,
       });
     sdkVersion = st['version'] as String? ?? sdkVersion;
+    online = st['online'] as bool? ?? true;
     final connSeq = (st['connSeq'] as num?)?.toInt() ?? 0;
     final sipSeq = (st['sipSeq'] as num?)?.toInt() ?? 0;
     if (connSeq != _connSeq || sipSeq != _sipSeq) unawaited(_refreshLogs());

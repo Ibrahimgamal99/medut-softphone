@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.ContactsContract
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -68,6 +69,11 @@ class AccountRuntime(var cfg: AccountCfg, val signature: String) {
     var mwiUrgent = 0L
     /** Registered by sign-in to see whether it works, not saved yet. */
     var probe = false
+    /** The reconnect ladder: its rung, and the step waiting to run. */
+    var rung = 0
+    var escalation: Runnable? = null
+    /** The last REGISTER that succeeded (a refresh too), elapsed-realtime ms. */
+    var registeredAt = 0L
 }
 
 class ActiveCall(
@@ -109,6 +115,9 @@ class ActiveCall(
 
     /** Media path health: ok | reconnecting (network change, ICE restart) | weak (media stalled). */
     var link = "ok"
+    /** Since when no audio has reached either side (the link not ok), elapsed-realtime ms. */
+    var lostSince: Long? = null
+    var lostCheck: Runnable? = null
 
     /** SIP details, read while the call is up (they are gone once it ends). */
     var info: CallInfo? = null
@@ -504,8 +513,101 @@ object PhoneEngine {
         pushState()
     }
 
+    /**
+     * Retry now (the status pill, Accounts): the account shows "connecting"
+     * at once and the ladder starts over, so the next reset is a full rung away.
+     */
     fun retryNow(id: String) {
-        runCatching { runtimes[id]?.account?.retryNow() }
+        val rt = runtimes[id] ?: return
+        if (rt.status != "registered") {
+            rt.status = "registering"
+            rt.rung = 0
+            rt.escalation?.let(main::removeCallbacks)
+            armEscalation(rt)
+            pushState()
+        }
+        runCatching { rt.account?.retryNow() }
+    }
+
+    // ── Connection recovery ────────────────────────────────────────────────
+
+    /** The reconnect ladder's next step for [rt] (Recovery.LADDER_S). */
+    private fun armEscalation(rt: AccountRuntime) {
+        val delay = Recovery.rungDelayMs(rt.rung)
+        val step = Runnable {
+            rt.escalation = null
+            if (runtimes[rt.cfg.id] !== rt || rt.status == "registered" || rt.status == "off") return@Runnable
+            EngineLog.conn("${rt.cfg.label}: still not registered after ${delay / 1000}s")
+            // A reset drops every connection: with a call up, only this account retries.
+            if (calls.isNotEmpty() || !flushConnections("reconnect ladder")) runCatching { rt.account?.retryNow() }
+            rt.rung++
+            armEscalation(rt)
+        }
+        rt.escalation = step
+        main.postDelayed(step, delay)
+    }
+
+    private var lastFlush: Long? = null
+
+    /** Drops every SIP connection and registers again on fresh ones; at most once per FLUSH_GAP_MS. */
+    private fun flushConnections(why: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (!sdkUp || !Recovery.flushAllowed(lastFlush, now)) return false
+        lastFlush = now
+        EngineLog.conn("resetting the connections: $why")
+        return runCatching { Medut.network.changed() }.isSuccess
+    }
+
+    /**
+     * A call push rang and no INVITE came within PUSH_INVITE_DEADLINE_MS:
+     * the registration the server routes to is stale. Reset the connections,
+     * unless the account registered only just now (one more period then).
+     */
+    private fun armPushDeadline(ac: ActiveCall, extended: Boolean = false) {
+        main.postDelayed({
+            if (!calls.contains(ac) || ac.sipCall != null) return@postDelayed // the INVITE came
+            if (calls.any { it.sipCall != null && it.phase != Phase.INCOMING }) return@postDelayed
+            val rt = ac.runtime
+            val ago = if (rt.status == "registered" && rt.registeredAt > 0) SystemClock.elapsedRealtime() - rt.registeredAt else null
+            when (Recovery.pushDeadline(ago, extended)) {
+                Recovery.PushDeadline.EXTEND -> {
+                    EngineLog.conn("no INVITE ${Recovery.PUSH_INVITE_DEADLINE_MS / 1000}s after the push, registered ${ago}ms ago: waiting once more")
+                    armPushDeadline(ac, extended = true)
+                }
+                Recovery.PushDeadline.FLUSH -> flushConnections("no INVITE ${Recovery.PUSH_INVITE_DEADLINE_MS / 1000}s after a call push")
+            }
+        }, Recovery.PUSH_INVITE_DEADLINE_MS)
+    }
+
+    /**
+     * The link of [ac] changed. While no audio flows the call says
+     * "Reconnecting… don't hang up"; after LOST_GRACE_MS of it the call is
+     * gone: it is hung up, and a call back is offered.
+     */
+    private fun setLink(ac: ActiveCall, link: String) {
+        if (link == ac.link) return
+        ac.link = link
+        if (link == "ok") {
+            ac.lostSince = null
+            ac.lostCheck?.let(main::removeCallbacks)
+            ac.lostCheck = null
+        } else if (ac.lostSince == null) {
+            ac.lostSince = SystemClock.elapsedRealtime()
+            val check = Runnable {
+                ac.lostCheck = null
+                if (!calls.contains(ac) || ac.phase != Phase.ACTIVE) return@Runnable
+                if (!Recovery.lostTooLong(ac.lostSince, SystemClock.elapsedRealtime())) return@Runnable
+                EngineLog.conn("call ${ac.id}: no audio for ${Recovery.LOST_GRACE_MS / 1000}s, hanging up")
+                hangup(ac)
+                val who = ac.title
+                notice(config.label("callLost", "The call with {name} dropped: the connection was lost.", "name" to who))
+                CallNotifications.showCallLost(app, who, ac.number, config.label("callLostTitle", "Call dropped"),
+                    config.label("callBack", "Call back"))
+            }
+            ac.lostCheck = check
+            main.postDelayed(check, Recovery.LOST_GRACE_MS)
+        }
+        push()
     }
 
     private fun runtimeOf(a: Account?): AccountRuntime? =
@@ -546,6 +648,8 @@ object PhoneEngine {
             is MedutEvent.TransferFailed -> onTransferFailed(e)
             is MedutEvent.Network -> {
                 EngineLog.conn("network ${e.stage.name.lowercase(Locale.ROOT)}${if (e.localAddress.isNotEmpty()) " ${e.localAddress}" else ""}")
+                // Online or not: the banner over the app.
+                if (e.stage == NetworkStage.DOWN || e.stage == NetworkStage.UP) pushState()
                 val ac = e.call?.let(::find) ?: return
                 val link = when (e.stage) {
                     NetworkStage.CALL_MIGRATING, NetworkStage.CALL_DEFERRED, NetworkStage.CALL_ICE_STALE -> "reconnecting"
@@ -553,17 +657,11 @@ object PhoneEngine {
                     NetworkStage.CALL_MIGRATION_FAILED, NetworkStage.CALL_ICE_FAILED -> "weak"
                     else -> ac.link
                 }
-                if (link != ac.link) {
-                    ac.link = link
-                    push()
-                }
+                setLink(ac, link)
             }
             is MedutEvent.QualityAlert -> {
                 val ac = e.call?.let(::find) ?: return
-                if (e.issue == QualityIssue.MEDIA_STALL) {
-                    ac.link = if (e.recovering) "ok" else "weak"
-                    push()
-                }
+                if (e.issue == QualityIssue.MEDIA_STALL) setLink(ac, if (e.recovering) "ok" else "weak")
             }
             is MedutEvent.Log -> if (config.debugLogging) EngineLog.conn(e.message.trim())
             is MedutEvent.SipTrace ->
@@ -588,6 +686,19 @@ object PhoneEngine {
             (if (rt.error.isNotEmpty()) " — ${rt.error}" else "") +
             (if (e.retryDelayMs > 0) " (retry ${e.retryDelayMs / 1000}s)" else ""))
         rt.sipCode = Regex("\\b([3-6]\\d\\d)\\b").find(rt.error)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        when (rt.status) {
+            "registered" -> {
+                rt.registeredAt = SystemClock.elapsedRealtime()
+                rt.rung = 0
+                rt.escalation?.let(main::removeCallbacks)
+                rt.escalation = null
+            }
+            "reconnecting", "failed" -> if (rt.escalation == null && Recovery.escalates(rt.sipCode)) armEscalation(rt)
+            "off" -> {
+                rt.escalation?.let(main::removeCallbacks)
+                rt.escalation = null
+            }
+        }
         // Each refresh reports "registered" again: publish and subscribe only on arrival.
         if (rt.status == "registered" && was != "registered") {
             publishStatusFor(rt)
@@ -838,6 +949,7 @@ object PhoneEngine {
         calls.add(ac)
         if (focused == null) focused = ac
         showRing(ac)
+        armPushDeadline(ac)
         pushState()
     }
 
@@ -1402,8 +1514,8 @@ object PhoneEngine {
      * in the keypad instead: the setting is off, no account, a call is up,
      * or there is nothing to dial.
      */
-    fun callFromLink(raw: String, fromText: Boolean): Boolean {
-        if (!config.linkOneTap || repo.all().isEmpty() || calls.isNotEmpty()) return false
+    fun callFromLink(raw: String, fromText: Boolean, oneTap: Boolean = false): Boolean {
+        if (!(oneTap || config.linkOneTap) || repo.all().isEmpty() || calls.isNotEmpty()) return false
         val target = Numbers.linkTarget(raw, fromText)
         if (target.isEmpty()) return false
         linkWait?.let(main::removeCallbacks)
@@ -1702,9 +1814,11 @@ object PhoneEngine {
                 else -> l.label("calling", "Calling…")
             }
             Phase.HELD -> l.label("onHold", "On hold")
-            else -> when (link) {
-                "reconnecting" -> l.label("reconnecting", "Reconnecting…")
-                "weak" -> l.label("poorConnection", "Poor connection")
+            else -> when {
+                // No audio either way: the stack is working on it.
+                f.link != "ok" -> l.label("reconnectingStay", "Reconnecting… don't hang up")
+                // Audio, but bad by the figures.
+                link == "weak" -> l.label("poorConnection", "Poor connection")
                 // Shown while recording, so it is never silent that a call is recorded.
                 else -> if (f.recording) l.label("recordingNow", "This call is being recorded") else ""
             }
@@ -1794,6 +1908,8 @@ object PhoneEngine {
         "focused" to focused?.id,
         "presence" to HashMap(presence),
         "version" to if (sdkUp) runCatching { Medut.version }.getOrDefault("") else "",
+        // No network at all: the banner over the app.
+        "online" to (!sdkUp || runCatching { Medut.network.isUp }.getOrDefault(true)),
         "connSeq" to EngineLog.seq("conn"),
         "sipSeq" to EngineLog.seq("sip"),
     )

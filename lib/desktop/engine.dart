@@ -9,6 +9,7 @@ import '../core/accounts.dart';
 import '../core/db.dart';
 import '../sip/native_bridge.dart';
 import '../sip/quality.dart';
+import '../sip/recovery.dart';
 import '../sip/sip_status.dart';
 import '../sip/sip_service.dart' show SipService;
 import 'account_repo.dart';
@@ -42,6 +43,10 @@ class AccountRuntime {
 
   /// Registered by sign-in to see whether it works, not saved yet.
   bool probe = false;
+
+  /// The reconnect ladder: its rung, and the step waiting to run.
+  int rung = 0;
+  Timer? escalation;
 }
 
 class ActiveCall {
@@ -66,6 +71,10 @@ class ActiveCall {
 
   /// Media path health: ok | reconnecting (network change, ICE restart) | weak (media stalled).
   String link = 'ok';
+
+  /// Since when no audio has reached either side (the link not ok).
+  DateTime? lostSince;
+  Timer? lostCheck;
 
   /// SIP details, read while the call is up (they are gone once it ends).
   sdk.CallInfo? info;
@@ -118,6 +127,9 @@ class EngineHooks {
 
   void Function(int count, String latest, String title) missed = (_, _, _) {};
   void Function(String peer, String who, String body) message = (_, _, _) {};
+
+  /// A call was hung up after a minute with no audio: offer to call back.
+  void Function(String who, String number, String title) callLost = (_, _, _) {};
 
   /// The tray: how many accounts are up, and whether a call is on.
   void Function(int registered, int total, bool inCall) status = (_, _, _) {};
@@ -296,7 +308,7 @@ class DesktopEngine {
       case 'cancelProbe':
         await cancelProbe(args['id'] as String? ?? '');
       case 'retry':
-        await _quiet(() async => runtimes[args['id']]?.account?.retryNow());
+        await retryNow(args['id'] as String? ?? '');
       case 'dial':
         await dial(args['number'] as String? ?? '', args['accountId'] as String?, args['name'] as String?);
       case 'sendMessage':
@@ -562,6 +574,8 @@ class DesktopEngine {
         _onTransferFailed(e);
       case sdk.NetworkEvent():
         EngineLog.conn('network ${e.stage.name}${e.localAddr.isNotEmpty ? ' ${e.localAddr}' : ''}');
+        // Online or not: the banner over the app.
+        if (e.stage == sdk.NetworkStage.down || e.stage == sdk.NetworkStage.up) unawaited(_checkOnline());
         final ac = e.call == null ? null : _find(e.call!);
         if (ac == null) return;
         final link = switch (e.stage) {
@@ -570,15 +584,11 @@ class DesktopEngine {
           sdk.NetworkStage.callMigrationFailed || sdk.NetworkStage.callIceFailed => 'weak',
           _ => ac.link,
         };
-        if (link != ac.link) {
-          ac.link = link;
-          _push();
-        }
+        _setLink(ac, link);
       case sdk.QualityAlertEvent():
         final ac = _find(e.call);
         if (ac == null || e.issue != sdk.QualityIssue.mediaStall) return;
-        ac.link = e.recovering ? 'ok' : 'weak';
-        _push();
+        _setLink(ac, e.recovering ? 'ok' : 'weak');
       case sdk.LogEvent():
         if (config.debugLogging) EngineLog.conn(e.message.trim());
       case sdk.SipTraceEvent():
@@ -603,6 +613,14 @@ class DesktopEngine {
         '${rt.error.isNotEmpty ? ' — ${rt.error}' : ''}'
         '${e.retryDelayMs > 0 ? ' (retry ${e.retryDelayMs ~/ 1000}s)' : ''}');
     rt.sipCode = int.tryParse(RegExp(r'\b([3-6]\d\d)\b').firstMatch(rt.error)?.group(1) ?? '') ?? 0;
+    switch (rt.status) {
+      case 'registered' || 'off':
+        rt.rung = 0;
+        rt.escalation?.cancel();
+        rt.escalation = null;
+      case 'reconnecting' || 'failed':
+        if (rt.escalation == null && escalates(rt.sipCode)) _armEscalation(rt);
+    }
     // Each refresh reports "registered" again: publish and subscribe only on arrival.
     if (rt.status == 'registered' && was != 'registered') {
       _publishStatusFor(rt);
@@ -610,6 +628,91 @@ class DesktopEngine {
     }
     _probeWaiters[rt.cfg.id]?.call();
     pushState();
+  }
+
+  // ── Connection recovery ───────────────────────────────────────────────────
+
+  /// Retry now (the status pill, Accounts): "connecting" at once, and the
+  /// ladder starts over, so the next reset is a full rung away.
+  Future<void> retryNow(String id) async {
+    final rt = runtimes[id];
+    if (rt == null) return;
+    if (rt.status != 'registered') {
+      rt
+        ..status = 'registering'
+        ..rung = 0;
+      rt.escalation?.cancel();
+      _armEscalation(rt);
+      pushState();
+    }
+    await _quiet(() async => rt.account?.retryNow());
+  }
+
+  /// The reconnect ladder's next step for [rt] (reconnectLadder).
+  void _armEscalation(AccountRuntime rt) {
+    final delay = rungDelay(rt.rung);
+    rt.escalation = Timer(delay, () async {
+      rt.escalation = null;
+      if (runtimes[rt.cfg.id] != rt || rt.status == 'registered' || rt.status == 'off') return;
+      EngineLog.conn('${rt.cfg.label}: still not registered after ${delay.inSeconds}s');
+      // A reset drops every connection: with a call up, only this account retries.
+      if (calls.isNotEmpty || !await _flushConnections('reconnect ladder')) {
+        await _quiet(() async => rt.account?.retryNow());
+      }
+      rt.rung++;
+      if (runtimes[rt.cfg.id] == rt && rt.escalation == null) _armEscalation(rt);
+    });
+  }
+
+  DateTime? _lastFlush;
+
+  /// Drops every SIP connection and registers again on fresh ones; at most once per [flushGap].
+  Future<bool> _flushConnections(String why) async {
+    final s = _sdk;
+    final now = DateTime.now();
+    if (s == null || !flushAllowed(_lastFlush, now)) return false;
+    _lastFlush = now;
+    EngineLog.conn('resetting the connections: $why');
+    try {
+      await s.networkChanged();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The computer has a network at all (the offline banner).
+  bool online = true;
+
+  Future<void> _checkOnline() async {
+    final up = await _orElse(() async => await _sdk?.networkIsUp() ?? true, true);
+    if (up == online) return;
+    online = up;
+    pushState();
+  }
+
+  /// The link of [ac] changed. While no audio flows the call says
+  /// "Reconnecting… don't hang up"; after [lostGrace] of it the call is
+  /// gone: it is hung up, and a call back is offered.
+  void _setLink(ActiveCall ac, String link) {
+    if (link == ac.link) return;
+    ac.link = link;
+    if (link == 'ok') {
+      ac.lostSince = null;
+      ac.lostCheck?.cancel();
+      ac.lostCheck = null;
+    } else if (ac.lostSince == null) {
+      ac.lostSince = DateTime.now();
+      ac.lostCheck = Timer(lostGrace, () async {
+        ac.lostCheck = null;
+        if (!calls.contains(ac) || ac.phase != Phase.active || !lostTooLong(ac.lostSince, DateTime.now())) return;
+        EngineLog.conn('call ${ac.id}: no audio for ${lostGrace.inSeconds}s, hanging up');
+        await hangup(ac);
+        _notice(config.label('callLost', 'The call with {name} dropped: the connection was lost.', {'name': ac.title}));
+        hooks.callLost(ac.title, ac.number, config.label('callLostTitle', 'Call dropped'));
+      });
+    }
+    _push();
   }
 
   Future<void> _onMessage(AccountRuntime rt, sdk.MessageEvent e) async {
@@ -1367,7 +1470,8 @@ class DesktopEngine {
             Phase.outgoing => f.remoteRinging ? l.label('ringing', 'Ringing') : l.label('calling', 'Calling…'),
             Phase.held => l.label('onHold', 'On hold'),
             _ => switch (link) {
-                'reconnecting' => l.label('reconnecting', 'Reconnecting…'),
+                // No audio either way: the stack is working on it. Audio, but bad: poor.
+                _ when f.link != 'ok' => l.label('reconnectingStay', "Reconnecting… don't hang up"),
                 'weak' => l.label('poorConnection', 'Poor connection'),
                 // Shown while recording, so it is never silent that a call is recorded.
                 _ => f.recording ? l.label('recordingNow', 'This call is being recorded') : '',
@@ -1461,6 +1565,8 @@ class DesktopEngine {
         'focused': focused?.id,
         'presence': Map<String, String>.of(presence),
         'version': _sdk?.version ?? '',
+        // No network at all: the banner over the app.
+        'online': online,
         'connSeq': EngineLog.seq('conn'),
         'sipSeq': EngineLog.seq('sip'),
       };

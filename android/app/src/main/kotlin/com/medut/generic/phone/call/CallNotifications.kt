@@ -25,6 +25,7 @@ object CallNotifications {
     const val ID_SERVICE = 1002
     const val ID_MISSED = 1003
     const val ID_WAITING = 1004
+    const val ID_LOST = 1005
 
     private const val BRAND = 0xFF0F8EB8.toInt() // the brand cyan, white text stays readable
 
@@ -272,6 +273,49 @@ object CallNotifications {
 
     fun cancelMissed(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_MISSED)
+    }
+
+    /**
+     * A call hung up after a minute with no audio: who, and Call back. Both
+     * open an activity (a notification may not start one from a broadcast on
+     * Android 12+): the tap fills the keypad, Call back calls.
+     */
+    fun showCallLost(context: Context, who: String, number: String, title: String, callBack: String) {
+        val back = PendingIntent.getActivity(
+            context, 33,
+            Intent(context, com.medut.generic.phone.DialLinkActivity::class.java)
+                .setAction(Intent.ACTION_CALL)
+                .setData(android.net.Uri.fromParts("tel", number, null))
+                .putExtra(com.medut.generic.phone.DialLinkActivity.EXTRA_CALL_BACK, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            flags(),
+        )
+        val n = NotificationCompat.Builder(context, CH_MISSED)
+            .setSmallIcon(R.drawable.ic_call_missed)
+            .setContentTitle(title)
+            .setContentText(who)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setColor(0xFFDC2626.toInt())
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context, 34,
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(MainActivity.EXTRA_ROUTE, "dial:$number"),
+                    flags(),
+                ),
+            )
+            .apply { if (number.isNotEmpty()) addAction(0, callBack, back) }
+            .build()
+        notify(context, ID_LOST, n)
+    }
+
+    fun cancelLost(context: Context) {
+        NotificationManagerCompat.from(context).cancel(ID_LOST)
     }
 
     /** A SIP MESSAGE; one notification per conversation. */

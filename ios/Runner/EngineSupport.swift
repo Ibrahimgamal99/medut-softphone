@@ -801,6 +801,35 @@ enum AppData {
   }
 }
 
+/// The rules of connection recovery, as engine/Recovery.kt on Android (its
+/// tests pin them): the reconnect ladder, the gap between connection resets,
+/// the INVITE deadline after a call push, the grace for a call with no audio.
+enum Recovery {
+  static let ladderS = [20, 45, 120, 300]
+  static let flushGap: TimeInterval = 15
+  static let pushInviteDeadline: TimeInterval = 6
+  static let lostGrace: TimeInterval = 60
+
+  static func rungDelay(_ rung: Int) -> TimeInterval {
+    TimeInterval(ladderS[min(max(rung, 0), ladderS.count - 1)])
+  }
+
+  static func flushAllowed(last: Date?, now: Date) -> Bool {
+    guard let last = last else { return true }
+    return now.timeIntervalSince(last) >= flushGap
+  }
+
+  /// A refusal no retry fixes (wrong password, unknown user).
+  static func escalates(_ sipCode: Int) -> Bool { ![401, 403, 404, 407].contains(sipCode) }
+
+  /// No INVITE after a call push: wait once more for an account registered
+  /// only just now, else reset the connections.
+  static func pushDeadlineExtends(registeredAgo: TimeInterval?, extended: Bool) -> Bool {
+    guard !extended, let ago = registeredAgo else { return false }
+    return ago < pushInviteDeadline
+  }
+}
+
 /// The microphone, asked through AVAudioSession (the session the stack
 /// captures on) if it never was. Bounded, so a prompt that cannot show never
 /// holds an answer back; a refusal still answers (the call is up, only silent).

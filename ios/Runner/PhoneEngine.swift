@@ -23,6 +23,11 @@ final class AccountRuntime {
   var mwiNew = 0, mwiOld = 0, mwiUrgent = 0
   /// Registered by sign-in to see whether it works, not saved yet.
   var probe = false
+  /// The reconnect ladder: its rung, and the step waiting to run.
+  var rung = 0
+  var escalation: DispatchWorkItem?
+  /// The last REGISTER that succeeded (a refresh too).
+  var registeredAt: Date?
 
   init(_ cfg: AccountCfg, _ signature: String) {
     self.cfg = cfg
@@ -49,6 +54,9 @@ final class ActiveCall {
   var crypto = ""
   /// ok | reconnecting | weak
   var link = "ok"
+  /// Since when no audio has reached either side (the link not ok).
+  var lostSince: Date?
+  var lostCheck: DispatchWorkItem?
   var info: CallInfo?
   var endedLocally = false
   /// What the stats ticks measured: the live grade, the weak-link run, the history's averages.
@@ -112,7 +120,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// Pushes whose CallKit call waits for its INVITE, oldest first: the SDK
   /// gives each INVITE to the oldest, and one that times out is a missed call
   /// with the caller its push named.
-  private var pendingPushes: [(at: Date, uri: String?, name: String?, aor: String?)] = []
+  private var pendingPushes: [(at: Date, uri: String?, name: String?, aor: String?, callId: String?)] = []
   private var registry: PKPushRegistry?
   private var statusTimer: Timer?
   private var names: [String: String] = [:]
@@ -293,10 +301,20 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       if let nested = data["medut"] as? [AnyHashable: Any], let s = nested[key] as? String, !s.isEmpty { return s }
       return nil
     }
-    let uri = field("caller_uri"), aor = field("aor")
-    EngineLog.conn("push call: call_id=\(field("call_id") ?? "-") aor=\(aor ?? "-") caller=\(uri ?? "-")")
+    let uri = field("caller_uri"), aor = field("aor"), callId = field("call_id")
+    let kind = field("type")?.lowercased() ?? "call"
+    EngineLog.conn("push \(kind): call_id=\(callId ?? "-") aor=\(aor ?? "-") caller=\(uri ?? "-")")
     prunePushes()
-    pendingPushes.append((at: Date(), uri: uri, name: field("caller_name"), aor: aor))
+    if kind == "cancel" {
+      // The caller gave up before the INVITE reached us: the ring it named
+      // (by Call-ID; without one, the oldest) is a missed call.
+      let i = pendingPushes.firstIndex { callId != nil && $0.callId == callId } ?? (pendingPushes.isEmpty ? nil : 0)
+      if let i = i { recordMissedPush(pendingPushes.remove(at: i), reason: "cancelled") }
+    } else if kind == "call" {
+      let p = (at: Date(), uri: uri, name: field("caller_name"), aor: aor, callId: callId)
+      pendingPushes.append(p)
+      armPushDeadline(p.at)
+    }
     // Reports a CallKit call at once (iOS requires it), then the INVITE binds to it.
     MedutPush.wake(payload: data, completion: completion)
   }
@@ -306,7 +324,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func pushCallTimedOut() {
     prunePushes()
     guard !pendingPushes.isEmpty else { return }
-    let p = pendingPushes.removeFirst()
+    recordMissedPush(pendingPushes.removeFirst(), reason: "no INVITE")
+  }
+
+  private func recordMissedPush(_ p: (at: Date, uri: String?, name: String?, aor: String?, callId: String?), reason: String) {
     guard let rt = runtimeForPush(p.aor) else { return }
     let number = Numbers.userPart(p.uri ?? "")
     let contact = nameFor(number)
@@ -315,7 +336,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     history.insert("calls", [
       "account_id": rt.cfg.id, "account_name": rt.cfg.label, "number": number, "name": name,
       "direction": "incoming", "result": "missed", "started_at": Int(p.at.timeIntervalSince1970 * 1000),
-      "duration": 0, "end_reason": "no INVITE",
+      "duration": 0, "end_reason": reason,
     ])
     MedutBridge.shared.toDart("historyChanged")
     notifyMissed(!name.isEmpty ? name : !number.isEmpty ? number : config.label("incomingCall", "Incoming call"))
@@ -474,7 +495,97 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     pushState()
   }
 
-  func retryNow(_ id: String) { try? runtimes[id]?.account?.retryNow() }
+  /// Retry now (the status pill, Accounts): "connecting" at once, and the
+  /// ladder starts over, so the next reset is a full rung away.
+  func retryNow(_ id: String) {
+    guard let rt = runtimes[id] else { return }
+    if rt.status != "registered" {
+      rt.status = "registering"
+      rt.rung = 0
+      rt.escalation?.cancel()
+      armEscalation(rt)
+      pushState()
+    }
+    try? rt.account?.retryNow()
+  }
+
+  // MARK: Connection recovery
+
+  /// The reconnect ladder's next step for [rt] (Recovery.ladderS).
+  private func armEscalation(_ rt: AccountRuntime) {
+    let delay = Recovery.rungDelay(rt.rung)
+    let step = DispatchWorkItem { [weak self, weak rt] in
+      guard let self = self, let rt = rt else { return }
+      rt.escalation = nil
+      guard self.runtimes[rt.cfg.id] === rt, rt.status != "registered", rt.status != "off" else { return }
+      EngineLog.conn("\(rt.cfg.label): still not registered after \(Int(delay))s")
+      // A reset drops every connection: with a call up, only this account retries.
+      if !self.calls.isEmpty || !self.flushConnections("reconnect ladder") { try? rt.account?.retryNow() }
+      rt.rung += 1
+      self.armEscalation(rt)
+    }
+    rt.escalation = step
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step)
+  }
+
+  private var lastFlush: Date?
+
+  /// Drops every SIP connection and registers again on fresh ones; at most once per flushGap.
+  @discardableResult
+  private func flushConnections(_ why: String) -> Bool {
+    let now = Date()
+    guard sdkUp, Recovery.flushAllowed(last: lastFlush, now: now) else { return false }
+    lastFlush = now
+    EngineLog.conn("resetting the connections: \(why)")
+    return (try? Medut.shared.network.changed()) != nil
+  }
+
+  /// A call push and no INVITE within pushInviteDeadline: the registration
+  /// the server routes to is stale. Reset the connections, unless the
+  /// account registered only just now (one more period then).
+  private func armPushDeadline(_ pushedAt: Date, extended: Bool = false) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + Recovery.pushInviteDeadline) { [weak self] in
+      guard let self = self else { return }
+      // The INVITE came (it takes the pending push), or a call is up.
+      guard self.pendingPushes.contains(where: { $0.at == pushedAt }), self.calls.isEmpty else { return }
+      let def = self.repo.defaultAccount().flatMap { self.runtimes[$0.id] }
+      let ago = def?.status == "registered" ? def?.registeredAt.map { Date().timeIntervalSince($0) } : nil
+      if Recovery.pushDeadlineExtends(registeredAgo: ago, extended: extended) {
+        EngineLog.conn("no INVITE \(Int(Recovery.pushInviteDeadline))s after the push, registered just now: waiting once more")
+        self.armPushDeadline(pushedAt, extended: true)
+      } else {
+        self.flushConnections("no INVITE \(Int(Recovery.pushInviteDeadline))s after a call push")
+      }
+    }
+  }
+
+  /// The link of [ac] changed. While no audio flows the call says
+  /// "Reconnecting… don't hang up"; after lostGrace of it the call is gone:
+  /// it is hung up, and a call back is offered.
+  private func setLink(_ ac: ActiveCall, _ link: String) {
+    guard link != ac.link else { return }
+    ac.link = link
+    if link == "ok" {
+      ac.lostSince = nil
+      ac.lostCheck?.cancel()
+      ac.lostCheck = nil
+    } else if ac.lostSince == nil {
+      ac.lostSince = Date()
+      let check = DispatchWorkItem { [weak self, weak ac] in
+        guard let self = self, let ac = ac else { return }
+        ac.lostCheck = nil
+        guard self.calls.contains(where: { $0 === ac }), ac.phase == .active,
+              let since = ac.lostSince, Date().timeIntervalSince(since) >= Recovery.lostGrace else { return }
+        EngineLog.conn("call \(ac.id): no audio for \(Int(Recovery.lostGrace))s, hanging up")
+        self.hangup(ac)
+        self.notice(self.config.label("callLost", "The call with {name} dropped: the connection was lost.", ["name": ac.title]))
+        self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: ac.title)
+      }
+      ac.lostCheck = check
+      DispatchQueue.main.asyncAfter(deadline: .now() + Recovery.lostGrace, execute: check)
+    }
+    push()
+  }
 
   private func runtime(of a: Account?) -> AccountRuntime? {
     guard let a = a else { return nil }
@@ -512,6 +623,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case .transferFailed(let t): onTransferFailed(t)
     case .network(let n):
       EngineLog.conn("network \(n.stage)\(n.localAddress.isEmpty ? "" : " \(n.localAddress)")")
+      // Online or not: the banner over the app.
+      if n.stage == .down || n.stage == .up { pushState() }
       guard let c = n.call, let ac = find(c) else { return }
       let link: String
       switch n.stage {
@@ -520,14 +633,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       case .callMigrationFailed, .callICEFailed: link = "weak"
       default: link = ac.link
       }
-      if link != ac.link {
-        ac.link = link
-        push()
-      }
+      setLink(ac, link)
     case .qualityAlert(let q):
       guard let c = q.call, let ac = find(c), q.issue == .mediaStall else { return }
-      ac.link = q.recovering ? "ok" : "weak"
-      push()
+      setLink(ac, q.recovering ? "ok" : "weak")
     case .log(let line):
       if config.debugLogging { EngineLog.conn(line.trimmingCharacters(in: .whitespacesAndNewlines)) }
     case .sipTrace(let t):
@@ -555,6 +664,19 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       rt.sipCode = Int(rt.error[r]) ?? 0
     } else {
       rt.sipCode = 0
+    }
+    switch rt.status {
+    case "registered":
+      rt.registeredAt = Date()
+      rt.rung = 0
+      rt.escalation?.cancel()
+      rt.escalation = nil
+    case "reconnecting", "failed":
+      if rt.escalation == nil && Recovery.escalates(rt.sipCode) { armEscalation(rt) }
+    case "off":
+      rt.escalation?.cancel()
+      rt.escalation = nil
+    default: break
     }
     // Each refresh reports "registered" again: publish and subscribe only on arrival.
     if rt.status == "registered" && was != "registered" {
@@ -1396,7 +1518,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       case .outgoing: status = f.remoteRinging ? l.label("ringing", "Ringing") : l.label("calling", "Calling…")
       case .held: status = l.label("onHold", "On hold")
       default:
-        status = link == "reconnecting" ? l.label("reconnecting", "Reconnecting…")
+        // No audio either way: the stack is working on it. Audio, but bad: poor.
+        status = f.link != "ok" ? l.label("reconnectingStay", "Reconnecting… don't hang up")
           : link == "weak" ? l.label("poorConnection", "Poor connection")
           : f.recording ? l.label("recordingNow", "This call is being recorded") : ""
       }
@@ -1481,6 +1604,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       "focused": focused?.id as Any,
       "presence": presence,
       "version": sdkUp ? Medut.version : "",
+      // No network at all: the banner over the app.
+      "online": !sdkUp || Medut.shared.network.isUp,
       "connSeq": EngineLog.seq("conn"),
       "sipSeq": EngineLog.seq("sip"),
     ]

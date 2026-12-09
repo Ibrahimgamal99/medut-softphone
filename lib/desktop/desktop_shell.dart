@@ -99,6 +99,8 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     };
     h.missed = (count, latest, title) => unawaited(_notify(_missedId, title, latest, route: 'activity'));
     h.message = (peer, who, body) => unawaited(_notify(_messageId, who, body, route: 'chat:$peer'));
+    // A dropped call: the notification opens the keypad with its number, to call back.
+    h.callLost = (who, number, title) => unawaited(_notify(_lostId, title, who, route: 'dial:$number'));
     h.status = (_, _, _) => _scheduleTray();
     h.foreground = () => _focused;
     _db.addListener(_scheduleTray);
@@ -249,7 +251,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     }
   }
 
-  static const _ringId = 1, _missedId = 2, _messageId = 3;
+  static const _ringId = 1, _missedId = 2, _messageId = 3, _lostId = 4;
 
   Future<void> _ringNotification() async {
     final s = _engine.snapshotNotifier.value;

@@ -24,7 +24,10 @@ class DialLinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val (raw, fromText) = read(intent)
-        val called = runCatching { PhoneEngine.callFromLink(raw, fromText) }.getOrDefault(false)
+        // Call back on a dropped call's notification: always a call.
+        val callBack = intent?.getBooleanExtra(EXTRA_CALL_BACK, false) == true
+        if (callBack) com.medut.generic.phone.call.CallNotifications.cancelLost(this)
+        val called = runCatching { PhoneEngine.callFromLink(raw, fromText, oneTap = callBack) }.getOrDefault(false)
         if (!called) {
             runCatching { MainActivity.open(this, "dial:${Numbers.linkTarget(raw, fromText)}") }
         }
@@ -41,8 +44,9 @@ class DialLinkActivity : Activity() {
         return number.take(MAX_TEXT) to false
     }
 
-    private companion object {
+    companion object {
         /** A selection can be a whole page; the number is near the start or not worth finding. */
-        const val MAX_TEXT = 500
+        private const val MAX_TEXT = 500
+        const val EXTRA_CALL_BACK = "medut_call_back"
     }
 }
