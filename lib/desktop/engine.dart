@@ -631,7 +631,12 @@ class DesktopEngine {
         rt.escalation?.cancel();
         rt.escalation = null;
       case 'reconnecting' || 'failed':
-        if (rt.escalation == null && escalates(rt.sipCode)) _armEscalation(rt);
+        if (!escalates(rt.sipCode)) {
+          rt.escalation?.cancel();
+          rt.escalation = null;
+        } else if (rt.escalation == null) {
+          _armEscalation(rt);
+        }
     }
     // Each refresh reports "registered" again: publish and subscribe only on arrival.
     if (rt.status == 'registered' && was != 'registered') {
@@ -654,7 +659,9 @@ class DesktopEngine {
         ..status = 'registering'
         ..rung = 0;
       rt.escalation?.cancel();
-      _armEscalation(rt);
+      rt.escalation = null;
+      // A refused password gets this one try, not the ladder.
+      if (escalates(rt.sipCode)) _armEscalation(rt);
       pushState();
     }
     await _quiet(() async => rt.account?.retryNow());
@@ -666,6 +673,9 @@ class DesktopEngine {
     rt.escalation = Timer(delay, () async {
       rt.escalation = null;
       if (runtimes[rt.cfg.id] != rt || rt.status == 'registered' || rt.status == 'off') return;
+      // The server answered meanwhile, and refused the account: resetting
+      // again only sends the same credentials, and a PBX may lock it out.
+      if (!escalates(rt.sipCode)) return;
       EngineLog.conn('${rt.cfg.label}: still not registered after ${delay.inSeconds}s');
       // A reset drops every connection: with a call up, only this account retries.
       if (calls.isNotEmpty || !await _flushConnections('reconnect ladder')) {

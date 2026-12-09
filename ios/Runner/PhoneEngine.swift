@@ -163,9 +163,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       // hears of the call, so it never starts to ring.
       MedutCallKit.shared.incomingCallFilter = { [weak self] call in self?.refusal(call) }
       // Mute and hold from CallKit's screen, AirPods, or a cellular call.
+      // A held call is silenced by hold() itself, through CallKit too: that
+      // is not the user's mute, and taking it as one would bring the call
+      // back muted.
       MedutCallKit.shared.onCallMutedChanged = { [weak self] call, muted in
         DispatchQueue.main.async {
-          guard let self = self, let ac = self.find(call) else { return }
+          guard let self = self, let ac = self.find(call), ac.phase != .held else { return }
           ac.muted = muted
           self.push()
         }
@@ -504,7 +507,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       rt.status = "registering"
       rt.rung = 0
       rt.escalation?.cancel()
-      armEscalation(rt)
+      rt.escalation = nil
+      // A refused password gets this one try, not the ladder.
+      if Recovery.escalates(rt.sipCode) { armEscalation(rt) }
       pushState()
     }
     try? rt.account?.retryNow()
@@ -519,6 +524,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       guard let self = self, let rt = rt else { return }
       rt.escalation = nil
       guard self.runtimes[rt.cfg.id] === rt, rt.status != "registered", rt.status != "off" else { return }
+      // The server answered meanwhile, and refused the account: resetting
+      // again only sends the same credentials, and a PBX may lock it out.
+      guard Recovery.escalates(rt.sipCode) else { return }
       EngineLog.conn("\(rt.cfg.label): still not registered after \(Int(delay))s")
       // A reset drops every connection: with a call up, only this account retries.
       if !self.calls.isEmpty || !self.flushConnections("reconnect ladder") { try? rt.account?.retryNow() }
@@ -673,7 +681,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       rt.escalation?.cancel()
       rt.escalation = nil
     case "reconnecting", "failed":
-      if rt.escalation == nil && Recovery.escalates(rt.sipCode) { armEscalation(rt) }
+      if !Recovery.escalates(rt.sipCode) {
+        rt.escalation?.cancel()
+        rt.escalation = nil
+      } else if rt.escalation == nil {
+        armEscalation(rt)
+      }
     case "off":
       rt.escalation?.cancel()
       rt.escalation = nil

@@ -246,8 +246,10 @@ object PhoneEngine {
         // hears of the call, so it never starts to ring.
         MedutTelecom.incomingCallFilter = { call -> refusal(call, call.remoteUri, call.remoteDisplayName) }
         // Mute from a headset button or a watch, and Telecom moving the audio.
+        // A held call is silenced by hold() itself: that is not the user's
+        // mute, and taking it as one would bring the call back muted.
         MedutTelecom.onCallAudioStateChanged = { call, muted, _ ->
-            find(call)?.muted = muted
+            find(call)?.let { if (it.phase != Phase.HELD) it.muted = muted }
             refreshRoutes()
         }
         MedutTelecom.onOutgoingCallRefused = { notice(config.label("callFailed", "Couldn't place the call")) }
@@ -528,7 +530,9 @@ object PhoneEngine {
             rt.status = "registering"
             rt.rung = 0
             rt.escalation?.let(main::removeCallbacks)
-            armEscalation(rt)
+            rt.escalation = null
+            // A refused password gets this one try, not the ladder.
+            if (Recovery.escalates(rt.sipCode)) armEscalation(rt)
             pushState()
         }
         runCatching { rt.account?.retryNow() }
@@ -542,6 +546,9 @@ object PhoneEngine {
         val step = Runnable {
             rt.escalation = null
             if (runtimes[rt.cfg.id] !== rt || rt.status == "registered" || rt.status == "off") return@Runnable
+            // The server answered meanwhile, and refused the account: resetting
+            // again only sends the same credentials, and a PBX may lock it out.
+            if (!Recovery.escalates(rt.sipCode)) return@Runnable
             EngineLog.conn("${rt.cfg.label}: still not registered after ${delay / 1000}s")
             // A reset drops every connection: with a call up, only this account retries.
             if (calls.isNotEmpty() || !flushConnections("reconnect ladder")) runCatching { rt.account?.retryNow() }
@@ -698,7 +705,13 @@ object PhoneEngine {
                 rt.escalation?.let(main::removeCallbacks)
                 rt.escalation = null
             }
-            "reconnecting", "failed" -> if (rt.escalation == null && Recovery.escalates(rt.sipCode)) armEscalation(rt)
+            "reconnecting", "failed" -> when {
+                !Recovery.escalates(rt.sipCode) -> {
+                    rt.escalation?.let(main::removeCallbacks)
+                    rt.escalation = null
+                }
+                rt.escalation == null -> armEscalation(rt)
+            }
             "off" -> {
                 rt.escalation?.let(main::removeCallbacks)
                 rt.escalation = null
