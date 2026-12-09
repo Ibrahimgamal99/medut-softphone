@@ -278,6 +278,8 @@ class LocalDb extends ChangeNotifier {
   ///   A MOS of exactly 4.41 or 4.43 with nothing else measured was that same
   ///   empty tick.
   /// - A call no audio ever reached keeps no figures and no media path.
+  /// The native history writers (HistoryWriter.kt, EngineSupport.swift) run
+  /// the same statements when they find the file still at v4: keep them alike.
   @visibleForTesting
   static Future<void> repairQuality(DatabaseExecutor db) async {
     await db.execute('UPDATE calls SET mos = mos_rx, mos_rx = mos, mos_min = NULL');
@@ -298,8 +300,20 @@ class LocalDb extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<List<CallRecord>> calls({int limit = 300}) async =>
-      (await _db.query('calls', orderBy: 'started_at DESC', limit: limit)).map(CallRecord.fromRow).toList();
+  /// Calls newest first ([oldestFirst]: oldest first), at most [limit]; with
+  /// [from] or [to], only those started from [from] and before [to].
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async {
+    final (where, args) = _between('started_at', from, to);
+    return (await _db.query('calls', where: where, whereArgs: args, orderBy: 'started_at ${oldestFirst ? 'ASC' : 'DESC'}', limit: limit))
+        .map(CallRecord.fromRow)
+        .toList();
+  }
+
+  static (String?, List<Object>?) _between(String column, DateTime? from, DateTime? to) {
+    final where = [if (from != null) '$column >= ?', if (to != null) '$column < ?'];
+    if (where.isEmpty) return (null, null);
+    return (where.join(' AND '), [if (from != null) from.millisecondsSinceEpoch, if (to != null) to.millisecondsSinceEpoch]);
+  }
 
   Future<int> missedSince(DateTime since) async {
     final r = await _db.rawQuery(
@@ -356,8 +370,13 @@ class LocalDb extends ChangeNotifier {
           .toList();
 
   /// Recent messages from every conversation, newest first.
-  Future<List<ChatMessage>> messages({int limit = 300}) async =>
-      (await _db.query('messages', orderBy: 'at DESC', limit: limit)).map(ChatMessage.fromRow).toList();
+  /// Messages, read the way [calls] are.
+  Future<List<ChatMessage>> messages({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async {
+    final (where, args) = _between('at', from, to);
+    return (await _db.query('messages', where: where, whereArgs: args, orderBy: 'at ${oldestFirst ? 'ASC' : 'DESC'}', limit: limit))
+        .map(ChatMessage.fromRow)
+        .toList();
+  }
 
   /// The last message of each conversation, newest first.
   Future<List<ChatMessage>> conversations() async => (await _db.rawQuery('''

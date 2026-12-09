@@ -18,7 +18,7 @@ class _FakeDb extends ChangeNotifier implements LocalDb {
   List<CallRecord> records = const [];
 
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async => records;
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => records;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

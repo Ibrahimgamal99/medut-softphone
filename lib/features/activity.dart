@@ -119,7 +119,12 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         _search.clear();
       });
 
-  Future<(List<CallRecord>, List<ChatMessage>)> _load(LocalDb db) async => (await db.calls(limit: _limit), await db.messages());
+  /// What the filters ask for, from the database: the chosen days only, and
+  /// oldest first from the very oldest, a page at a time either way.
+  Future<(List<CallRecord>, List<ChatMessage>)> _load(LocalDb db) async => (
+        await db.calls(limit: _limit, from: _more.from, to: _more.to, oldestFirst: _more.oldestFirst),
+        await db.messages(limit: _limit, from: _more.from, to: _more.to, oldestFirst: _more.oldestFirst),
+      );
 
   /// The next page of calls, once per page.
   void _more300(int loaded) {
@@ -137,7 +142,10 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         builder: (ctx) => StatefulBuilder(builder: (ctx, setPanel) {
           final t = ctx.t;
           void update(HistoryFilter f) {
-            setState(() => _more = f);
+            setState(() {
+              _more = f;
+              _limit = _page; // a new list: from its first page
+            });
             setPanel(() {});
           }
 
@@ -323,8 +331,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
             future: _load(db),
             builder: (_, s) {
               final (allCalls, allMessages) = s.data ?? (const <CallRecord>[], const <ChatMessage>[]);
-              // The chosen days may reach past what is read: the next page.
-              if (s.hasData && _more.needsOlder(allCalls, _limit)) _more300(allCalls.length);
+              final loaded = math.max(allCalls.length, allMessages.length);
               var calls = _more.calls(allCalls.where((c) => !_deleted.contains(c.id)).toList());
               var messages = _more.messages(allMessages);
               switch (_filter) {
@@ -347,11 +354,22 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     .toList();
               }
               if (groups.isEmpty) {
+                // The days or the direction chosen leave nothing: say so, with the way back.
+                final narrowed = _more.direction != null || _more.range != null;
                 return _Empty(
-                  icon: query.isNotEmpty
+                  icon: query.isNotEmpty || narrowed
                       ? Icons.search_off
                       : (_filter == _Filter.messages ? Icons.chat_bubble_outline : Icons.schedule),
-                  text: (query.isNotEmpty ? 'noMatches' : (_filter == _Filter.messages ? 'noMessages' : 'noActivity')).tr(),
+                  text: (query.isNotEmpty || narrowed ? 'noMatches' : (_filter == _Filter.messages ? 'noMessages' : 'noActivity')).tr(),
+                  action: narrowed && query.isEmpty
+                      ? TextButton(
+                          onPressed: () => setState(() {
+                            _more = const HistoryFilter();
+                            _limit = _page;
+                          }),
+                          child: Text('resetFilters'.tr()),
+                        )
+                      : null,
                 );
               }
               // One group per day, its date pinned on top while its rows scroll.
@@ -364,7 +382,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
               return NotificationListener<ScrollNotification>(
                 // Near the end: read the next page of calls.
                 onNotification: (n) {
-                  if (n.metrics.extentAfter < 600) _more300(allCalls.length);
+                  if (n.metrics.extentAfter < 600) _more300(loaded);
                   return false;
                 },
                 child: CustomScrollView(slivers: [
@@ -538,9 +556,10 @@ class _SwipeAction extends StatelessWidget {
 
 /// Centered icon and a line, for an empty list.
 class _Empty extends StatelessWidget {
-  const _Empty({required this.icon, required this.text});
+  const _Empty({required this.icon, required this.text, this.action});
   final IconData icon;
   final String text;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -557,6 +576,7 @@ class _Empty extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(text, textAlign: TextAlign.center, style: TextStyle(color: t.text2)),
+          if (action != null) ...[const SizedBox(height: 8), action!],
         ]),
       ),
     );

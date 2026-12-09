@@ -17,10 +17,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeDb extends ChangeNotifier implements LocalDb {
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async => const [];
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => const [];
 
   @override
-  Future<List<ChatMessage>> messages({int limit = 300}) async => const [];
+  Future<List<ChatMessage>> messages({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => const [];
 
   @override
   Future<int> missedSince(DateTime t) async => 0;

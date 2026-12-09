@@ -47,10 +47,11 @@ void main() {
     expect(const HistoryFilter(direction: CallDirection.incoming).messages(m).single.body, 'yo');
   });
 
-  test('older days than what is read ask for the next page', () {
-    final f = HistoryFilter(range: DateTimeRange(start: DateTime(2026, 11, 1), end: DateTime(2026, 11, 30)));
-    expect(f.needsOlder(calls, 4), isTrue); // a full page, all newer than the range
-    expect(f.needsOlder(calls, 300), isFalse); // everything is read
-    expect(const HistoryFilter().needsOlder(calls, 4), isFalse);
+  test('the chosen days as times, the last day whole', () {
+    final f = HistoryFilter(range: DateTimeRange(start: DateTime(2026, 11, 1, 15), end: DateTime(2026, 11, 30, 9)));
+    expect(f.from, DateTime(2026, 11, 1));
+    expect(f.to, DateTime(2026, 12, 1));
+    expect(const HistoryFilter().from, isNull);
+    expect(const HistoryFilter().to, isNull);
   });
 }

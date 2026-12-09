@@ -51,11 +51,11 @@ class _FakeDb extends ChangeNotifier implements LocalDb {
   final restored = <int>[];
 
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async =>
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async =>
       _history.where((c) => !deleted.contains(c.id) || restored.contains(c.id)).toList();
 
   @override
-  Future<List<ChatMessage>> messages({int limit = 300}) async => _messages;
+  Future<List<ChatMessage>> messages({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => _messages;
 
   @override
   Future<void> deleteCalls(List<int> ids) async {

@@ -24,13 +24,19 @@ class HistoryFilter {
         oldestFirst: oldestFirst ?? this.oldestFirst,
       );
 
-  bool _inRange(DateTime t) {
+  /// The chosen days as times: from the first day's start ...
+  DateTime? get from {
     final r = range;
-    if (r == null) return true;
-    final from = DateTime(r.start.year, r.start.month, r.start.day);
-    final to = DateTime(r.end.year, r.end.month, r.end.day).add(const Duration(days: 1));
-    return !t.isBefore(from) && t.isBefore(to);
+    return r == null ? null : DateTime(r.start.year, r.start.month, r.start.day);
   }
+
+  /// ... to the start of the day after the last.
+  DateTime? get to {
+    final r = range;
+    return r == null ? null : DateTime(r.end.year, r.end.month, r.end.day + 1);
+  }
+
+  bool _inRange(DateTime t) => range == null || (!t.isBefore(from!) && t.isBefore(to!));
 
   List<CallRecord> calls(List<CallRecord> all) =>
       [for (final c in all) if ((direction == null || c.direction == direction) && _inRange(c.startedAt)) c];
@@ -39,12 +45,4 @@ class HistoryFilter {
         for (final m in all)
           if ((direction == null || m.outgoing == (direction == CallDirection.outgoing)) && _inRange(m.at)) m,
       ];
-
-  /// Whether [loaded] (newest first, a full page of [limit]) may stop short
-  /// of the chosen days: then the next page is wanted.
-  bool needsOlder(List<CallRecord> loaded, int limit) {
-    final r = range;
-    if (r == null || loaded.length < limit || loaded.isEmpty) return false;
-    return !loaded.last.startedAt.isBefore(DateTime(r.start.year, r.start.month, r.start.day));
-  }
 }

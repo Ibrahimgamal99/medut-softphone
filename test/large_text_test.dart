@@ -39,10 +39,10 @@ final _history = [
 
 class _FakeDb extends ChangeNotifier implements LocalDb {
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async => _history;
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => _history;
 
   @override
-  Future<List<ChatMessage>> messages({int limit = 300}) async => const [];
+  Future<List<ChatMessage>> messages({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
