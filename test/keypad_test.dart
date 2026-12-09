@@ -137,7 +137,7 @@ void main() {
   testWidgets('a number from a link fills the keypad, open or not yet', (tester) async {
     dialFill.value = '٠١٠٠ 123';
     await pump(tester, const Size(412, 915));
-    expect(number(tester).text, '0100 123');
+    expect(number(tester).text, '0100123'); // numbers only: the space is left out
     expect(dialFill.value, isNull);
     dialFill.value = '+201001234567';
     await tester.pump();
@@ -162,21 +162,26 @@ void main() {
   testWidgets('Arabic-Indic and Persian digits come out as 0-9', (tester) async {
     await pump(tester, const Size(412, 915));
     await tester.enterText(find.byType(TextField), '٠١٠ ۱۲۳');
-    expect(number(tester).text, '010 123');
+    expect(number(tester).text, '010123');
     expect(dialDigits('+٢٠ ۹'), '+20 9');
   });
 
-  testWidgets('with a letter typed, names and addresses match', (tester) async {
-    await pump(tester, const Size(412, 915), history: [called('204', 'Sara'), called('alice@pbx.example.com', '')]);
+  testWidgets('numbers only: letters, spaces and dashes are left out', (tester) async {
+    await pump(tester, const Size(412, 915), history: [called('204', 'Sara')]);
     await tester.enterText(find.byType(TextField), 'sar');
     await tester.pump();
-    expect(find.text('Sara', findRichText: true), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'alic');
+    expect(number(tester).text, '');
+    expect(find.text('Sara', findRichText: true), findsNothing);
+    await tester.enterText(find.byType(TextField), '+20 (100) 123-4567');
     await tester.pump();
-    expect(find.text('alice@pbx.example.com', findRichText: true), findsOneWidget);
-    expect(matchesByName('201'), isFalse);
-    expect(matchesByName('+20 (10) 55-1'), isFalse);
-    expect(matchesByName('sara'), isTrue);
+    expect(number(tester).text, '+201001234567');
+    await tester.enterText(find.byType(TextField), '2a0b4');
+    await tester.pump();
+    expect(number(tester).text, '204');
+    expect(find.text('Sara', findRichText: true), findsOneWidget); // matched by number
+    expect(dialOnly('sip:alice@pbx'), '');
+    expect(dialOnly('*43#'), '*43#');
+    expect(dialOnly('\u0660\u0661\u0662'), '012');
   });
 
   testWidgets('Go with nothing typed brings back the last number called', (tester) async {
@@ -187,19 +192,10 @@ void main() {
     expect(number(tester).text, '204');
   });
 
-  testWidgets('phone: the keyboard button swaps the keypad for the phone keyboard', (tester) async {
+  testWidgets('phone: the keypad types, never the phone keyboard', (tester) async {
     await pump(tester, const Size(360, 640));
-    TextField field() => tester.widget<TextField>(find.byType(TextField));
-    expect(field().keyboardType, TextInputType.none);
-    await tester.tap(find.byTooltip('dialTypeKeyboard'));
-    await tester.pumpAndSettle();
-    expect(field().keyboardType, TextInputType.visiblePassword);
-    expect(field().focusNode!.hasFocus, isTrue);
-    expect(find.text('5'), findsNothing);
-    expect(find.byIcon(Icons.call), findsOneWidget);
-    await tester.tap(find.byTooltip('dialShowKeypad'));
-    await tester.pumpAndSettle();
-    expect(field().keyboardType, TextInputType.none);
+    expect(find.byTooltip('dialTypeKeyboard'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).keyboardType, TextInputType.none);
     expect(find.text('5'), findsOneWidget);
   });
 
