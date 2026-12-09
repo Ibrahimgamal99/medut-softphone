@@ -498,6 +498,9 @@ class _NumberField extends StatelessWidget {
         controller: controller,
         focusNode: focusNode,
         autofocus: isDesktop,
+        // Desktop fields select everything on focus: a digit typed from
+        // another tab, or after coming back to this one, would replace the number.
+        selectAllOnFocus: false,
         textAlign: TextAlign.center,
         textDirection: ui.TextDirection.ltr,
         // The phone's keyboard stays away: the keypad types.

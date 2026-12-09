@@ -257,6 +257,15 @@ void main() {
       expect(tab.value, 0);
       expect(number(tester).text, '7');
       expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
+      // The cursor after it, not the number selected: the next digit adds on.
+      expect(number(tester).selection, const TextSelection.collapsed(offset: 1));
+      // Away and back: the number keeps its cursor too.
+      tab.value = 1;
+      await tester.pump();
+      tab.value = 0;
+      await tester.pump();
+      await tester.pump();
+      expect(number(tester).selection, const TextSelection.collapsed(offset: 1));
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
