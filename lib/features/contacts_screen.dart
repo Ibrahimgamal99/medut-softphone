@@ -152,7 +152,8 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             final list = CustomScrollView(controller: _scroll, slivers: [
               SliverToBoxAdapter(
                 child: Column(key: _topKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (q.isEmpty) const _YouLine(),
+                  // On a computer the keypad beside the tabs has you and your status.
+                  if (q.isEmpty && !isDesktop) const _YouLine(),
                   if (favourites.isNotEmpty)
                     SizedBox(
                       height: 86,

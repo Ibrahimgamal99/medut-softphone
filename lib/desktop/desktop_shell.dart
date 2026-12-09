@@ -35,7 +35,8 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
 
   static const _channel = MethodChannel('medut/desktop');
   static const normalSize = Size(1040, 720);
-  static const minSize = Size(360, 560);
+  /// Both columns: the tabs at a phone's width, and the 400-wide keypad.
+  static const minSize = Size(760, 560);
   static const popupSize = Size(380, 216);
   static const miniSize = Size(360, 76);
 
@@ -79,6 +80,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     await windowManager.waitUntilReadyToShow(
       const WindowOptions(size: normalSize, minimumSize: minSize, center: true, title: 'Medut'),
       () async {
+        await _minSize(minSize);
         if (minimized && await _hasTray()) return; // started at login: in the tray
         await windowManager.show();
         await windowManager.focus();
@@ -258,13 +260,21 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     });
   }
 
+  /// The smallest the window may be. window_manager's own hint does not
+  /// hold on Linux (GTK writes the hints from what the view asks for), so
+  /// there the runner makes the view ask for it.
+  Future<void> _minSize(Size s) async {
+    await windowManager.setMinimumSize(s);
+    if (Platform.isLinux) await _channel.invokeMethod<void>('minSize', {'width': s.width, 'height': s.height});
+  }
+
   Future<void> _enterMini() async {
     if (mode.value != WindowMode.normal || _engine.calls.isEmpty) return;
     _miniFrom = await windowManager.getBounds();
     DesktopFrame.pages.closeMenus();
     mode.value = WindowMode.mini;
     callOpen.value = true;
-    await windowManager.setMinimumSize(const Size(260, 64));
+    await _minSize(const Size(260, 64));
     if (await windowManager.isMinimized()) await windowManager.restore();
     await windowManager.setSize(miniSize);
     await windowManager.setPosition(await _miniPlace());
@@ -278,7 +288,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     await _saveMiniPlace();
     mode.value = WindowMode.normal;
     await windowManager.setAlwaysOnTop(false);
-    await windowManager.setMinimumSize(minSize);
+    await _minSize(minSize);
     final b = _miniFrom;
     if (b != null) await windowManager.setBounds(b);
     if (_engine.calls.isNotEmpty) callOpen.value = true; // the call, full size
@@ -320,7 +330,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       _savedBounds = await windowManager.getBounds();
       DesktopFrame.pages.closeMenus();
       mode.value = WindowMode.ringing;
-      await windowManager.setMinimumSize(const Size(300, 160));
+      await _minSize(const Size(300, 160));
       if (minimized) await windowManager.restore();
       await windowManager.setSize(popupSize);
       final d = await screenRetriever.getPrimaryDisplay();
@@ -337,7 +347,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     if (mode.value != WindowMode.ringing) return;
     mode.value = WindowMode.normal;
     await windowManager.setAlwaysOnTop(false);
-    await windowManager.setMinimumSize(minSize);
+    await _minSize(minSize);
     final b = _savedBounds;
     if (b != null) await windowManager.setBounds(b);
     if (_engine.calls.isNotEmpty) {

@@ -20,8 +20,8 @@ import 'settings_screen.dart';
 
 /// Bottom tabs (Calls · Contacts · Settings), the dial button that opens the
 /// keypad over Calls and Contacts, and the bar that returns to a call running
-/// on the native screen. A wide desktop window has the tabs down the side
-/// and the keypad, or the call, in a pane on the right.
+/// on the native screen. On a computer the same tabs and bottom bar fill the
+/// left of the window, and the keypad, or the call, is always on the right.
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
@@ -74,7 +74,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => pane.value = on);
   }
 
-  static const _wideFrom = 900.0;
+  /// The desktop window is never narrower than both columns
+  /// (DesktopShell.minSize); only the ringing and small call cards are, and
+  /// the tabs are hidden under those.
+  static const _twoColumnsFrom = 700.0;
 
   /// A notification or the native call screen hands over to Flutter for
   /// these flows (Transfer and Add call stay on the call screen).
@@ -99,8 +102,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
-  /// Desktop, wide: the keypad is always on screen beside the tabs.
-  bool get _wideKeypadShown => isDesktop && (MediaQuery.maybeSizeOf(context)?.width ?? 0) >= _wideFrom && !ref.read(sipProvider).hasCall;
+  /// Desktop: the keypad is always on screen beside the tabs.
+  bool get _wideKeypadShown =>
+      isDesktop && (MediaQuery.maybeSizeOf(context)?.width ?? 0) >= _twoColumnsFrom && !ref.read(sipProvider).hasCall;
 
   /// The keypad, full screen over the tabs.
   void _openKeypad() {
@@ -116,32 +120,38 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     if (!isDesktop) return _narrow(context);
     final current = ModalRoute.of(context)?.isCurrent ?? true;
     return LayoutBuilder(builder: (context, c) {
-      final wide = c.maxWidth >= _wideFrom;
+      final wide = c.maxWidth >= _twoColumnsFrom;
       _paneShowsCall(wide && current && ref.read(sipProvider).hasCall);
       return wide ? _wide(context) : _narrow(context);
     });
   }
 
-  /// Desktop, wide: the tabs on a rail, the tab, and the keypad or the call.
+  /// Desktop: the phone's tabs and bottom bar on the left, the keypad or
+  /// the call on the right.
   Widget _wide(BuildContext context) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
     return Scaffold(
       body: SafeArea(
         child: Row(children: [
-          _SideNav(index: _tab, onTap: _selectTab, tokens: t),
-          VerticalDivider(width: 1, color: t.border),
           Expanded(
-            child: Column(children: [
-              if (!sip.online) const OfflineBar(),
-              Expanded(
-                child: IndexedStack(index: _tab, children: const [
-                  ActivityScreen(),
-                  ContactsScreen(),
-                  SettingsScreen(),
+            child: LayoutBuilder(
+              // The tabs size themselves as on a phone as wide as this column.
+              builder: (context, c) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(size: c.biggest),
+                child: Column(children: [
+                  if (!sip.online) const OfflineBar(),
+                  Expanded(
+                    child: IndexedStack(index: _tab, children: const [
+                      ActivityScreen(),
+                      ContactsScreen(),
+                      SettingsScreen(),
+                    ]),
+                  ),
+                  _BottomNav(index: _tab, onTap: _selectTab, tokens: t),
                 ]),
               ),
-            ]),
+            ),
           ),
           VerticalDivider(width: 1, color: t.border),
           SizedBox(
@@ -301,74 +311,3 @@ List<(IconData, String)> _navItems() => [
       (Icons.people_outline, 'tabContacts'.tr()),
       (Icons.settings_outlined, 'settings'.tr()),
     ];
-
-/// The tabs down the side of a wide desktop window.
-class _SideNav extends ConsumerWidget {
-  const _SideNav({required this.index, required this.onTap, required this.tokens});
-  final int index;
-  final ValueChanged<int> onTap;
-  final Tokens tokens;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = tokens;
-    final db = ref.watch(dbProvider);
-    final seen = ref.watch(settingsProvider).activitySeenAt;
-    final items = _navItems();
-    return Container(
-      width: 88,
-      color: t.nav,
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(children: [
-        for (var i = 0; i < items.length; i++)
-          Semantics(
-            selected: i == index,
-            button: true,
-            child: InkWell(
-              onTap: () => onTap(i),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Column(children: [
-                  Stack(clipBehavior: Clip.none, children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 56,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: i == index ? t.accentSoft : Colors.transparent,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Icon(items[i].$1, size: 22, color: i == index ? t.accentText : t.text2),
-                    ),
-                    if (i == 0)
-                      FutureBuilder<int>(
-                        future: _navBadge(db, seen),
-                        builder: (_, s) => (s.data ?? 0) == 0
-                            ? const SizedBox.shrink()
-                            : PositionedDirectional(
-                                top: -4,
-                                end: 4,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                                  decoration: BoxDecoration(color: t.missed, borderRadius: BorderRadius.circular(9)),
-                                  child: Text('${s.data}',
-                                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-                                ),
-                              ),
-                      ),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text(items[i].$2,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
-                          color: i == index ? t.accentText : t.text2)),
-                ]),
-              ),
-            ),
-          ),
-      ]),
-    );
-  }
-}

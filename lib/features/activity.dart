@@ -294,8 +294,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)),
                   ),
-                  StatusPill(compact: MediaQuery.sizeOf(context).width < 420),
-                  const SizedBox(width: 8),
+                  // On a computer the keypad beside the tabs has it.
+                  if (!isDesktop) ...[
+                    StatusPill(compact: MediaQuery.sizeOf(context).width < 420),
+                    const SizedBox(width: 8),
+                  ],
                   Badge(
                     isLabelVisible: _more.active > 0,
                     label: Text('${_more.active}'),

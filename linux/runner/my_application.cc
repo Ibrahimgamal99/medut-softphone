@@ -30,6 +30,36 @@ static gboolean has_arg(char** args, const char* arg) {
   return FALSE;
 }
 
+static gint whole(FlValue* v) {
+  if (v == nullptr) return -1;
+  switch (fl_value_get_type(v)) {
+    case FL_VALUE_TYPE_FLOAT: return static_cast<gint>(fl_value_get_float(v));
+    case FL_VALUE_TYPE_INT: return static_cast<gint>(fl_value_get_int(v));
+    default: return -1;
+  }
+}
+
+// "minSize": the smallest the window may be (both columns, or the ringing
+// and small call cards). GTK writes the window's size hints itself, from
+// what its content asks for, over any set on the GDK window; so the view
+// asks for that size.
+static void method_call_cb(FlMethodChannel* channel, FlMethodCall* call, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (g_strcmp0(fl_method_call_get_name(call), "minSize") == 0) {
+    FlValue* args = fl_method_call_get_args(call);
+    const bool map = args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP;
+    const gint w = map ? whole(fl_value_lookup_string(args, "width")) : -1;
+    const gint h = map ? whole(fl_value_lookup_string(args, "height")) : -1;
+    GtkWidget* view = self->window != nullptr ? gtk_bin_get_child(GTK_BIN(self->window)) : nullptr;
+    if (view != nullptr) gtk_widget_set_size_request(view, w, h);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   if (!self->start_hidden) gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -125,6 +155,7 @@ static void my_application_activate(GApplication* application) {
   self->channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), kChannel,
       FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->channel, method_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
