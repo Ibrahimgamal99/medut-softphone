@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -11,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../ui/panels.dart';
 import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
@@ -288,17 +290,28 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         return false;
       },
       onDismissed: (_) => _delete(g),
-      child: _PersonRow(
-        g: g,
-        title: title,
-        open: _open == g.key,
-        showAccount: manyAccounts,
-        onTap: () => _tap(g, title),
-        onCall: (c, {play = false}) => showCallSheet(context, ref, c, play: play),
-        onChat: () => _openChat(g.number, title),
+      child: GestureDetector(
+        // Desktop: what the swipes do, in a menu at the pointer.
+        onSecondaryTapUp: isDesktop ? (d) => _rowMenu(g, title, last, d.globalPosition) : null,
+        child: _PersonRow(
+          g: g,
+          title: title,
+          open: _open == g.key,
+          showAccount: manyAccounts,
+          onTap: () => _tap(g, title),
+          onCall: (c, {play = false}) => showCallSheet(context, ref, c, play: play),
+          onChat: () => _openChat(g.number, title),
+        ),
       ),
     );
   }
+
+  void _rowMenu(PersonDay g, String title, CallRecord? last, Offset at) => unawaited(showRowMenu(context, at, [
+        (Icons.call_outlined, 'call'.tr(), () => placeCall(context, ref, g.number, accountId: last?.accountId, name: title == g.number ? null : title), danger: false),
+        (Icons.chat_bubble_outline, 'message'.tr(), () => _openChat(g.number, title), danger: false),
+        (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: g.number))), danger: false),
+        if (g.calls.isNotEmpty) (Icons.delete_outline, 'delete'.tr(), () => _delete(g), danger: true),
+      ]));
 }
 
 /// All · Missed · Recorded · Messages on one pill track.
@@ -318,8 +331,11 @@ class _FilterTrack extends StatelessWidget {
           Semantics(
             selected: f == value,
             button: true,
-            child: GestureDetector(
+            // Reachable with Tab, chosen with Enter or Space, a hand under the mouse.
+            child: InkWell(
               onTap: () => onChanged(f),
+              borderRadius: BorderRadius.circular(17),
+              focusColor: t.accentSoft,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
@@ -686,11 +702,12 @@ class _Badge extends StatelessWidget {
 /// quality pill (tap for every figure), a few facts, and everything stored
 /// behind Technical details.
 Future<void> showCallSheet(BuildContext context, WidgetRef ref, CallRecord c, {bool play = false}) =>
-    showModalBottomSheet<void>(
+    showFormPanel<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
       backgroundColor: context.t.surface,
+      maxWidth: 480,
       builder: (_) => _CallSheet(c: c, play: play, outer: context),
     );
 

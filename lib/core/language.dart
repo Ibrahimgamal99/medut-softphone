@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../ui/panels.dart';
 
 /// The app's languages, each named in itself.
 const appLanguages = <(String, String)>[
@@ -52,7 +53,7 @@ Future<void> _usePhoneLanguage(BuildContext context) async {
 }
 
 /// The language sheet: Automatic, then every language in its own name.
-Future<void> showLanguageSheet(BuildContext context) => showModalBottomSheet<void>(
+Future<void> showLanguageSheet(BuildContext context) => showPickerPanel<void>(
   context: context,
   useSafeArea: true,
   showDragHandle: true,

@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ui/panels.dart';
 import '../core/providers.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
@@ -19,7 +20,7 @@ Color statusColor(Tokens t, MyStatus s) => switch (s) {
       MyStatus.dnd => t.danger,
     };
 
-Future<void> showMeSheet(BuildContext context) => showModalBottomSheet<void>(
+Future<void> showMeSheet(BuildContext context) => showPickerPanel<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -27,7 +28,7 @@ Future<void> showMeSheet(BuildContext context) => showModalBottomSheet<void>(
     );
 
 /// Pops with the id of the account to call from.
-Future<String?> showAccountSheet(BuildContext context, {String? selectedId}) => showModalBottomSheet<String>(
+Future<String?> showAccountSheet(BuildContext context, {String? selectedId}) => showPickerPanel<String>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,

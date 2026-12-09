@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ui/panels.dart';
 import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/settings.dart';
@@ -125,7 +126,7 @@ class _StatusPillState extends ConsumerState<StatusPill> {
   }
 }
 
-Future<void> showStatusSheet(BuildContext context) => showModalBottomSheet<void>(
+Future<void> showStatusSheet(BuildContext context) => showPickerPanel<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,

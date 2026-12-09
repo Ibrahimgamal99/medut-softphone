@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../ui/panels.dart';
 import '../core/accounts.dart' show codecNames, kCodecs;
 import '../core/providers.dart';
 import '../core/settings.dart' show AppSettings;
@@ -195,7 +196,7 @@ class SettingsScreen extends ConsumerWidget {
               tint: t.warn,
               title: 'autoAnswerDelay'.tr(),
               subtitle: 'autoAnswerDelayValue'.tr(namedArgs: {'s': '${s.autoAnswerDelay}'}),
-              onTap: () => showModalBottomSheet<void>(
+              onTap: () => showFormPanel<void>(
                 context: context,
                 showDragHandle: true,
                 builder: (_) => const _AutoAnswerDelaySheet(),
@@ -250,7 +251,7 @@ class SettingsScreen extends ConsumerWidget {
                 'custom' => 'folderCustom'.tr(),
                 _ => 'folderShared'.tr(),
               }}\n${snap.data?.path ?? ''}',
-              onTap: () => showModalBottomSheet<void>(
+              onTap: () => showFormPanel<void>(
                   context: context, showDragHandle: true, builder: (_) => const _RecordingFolderSheet()),
             ),
           ),
@@ -378,7 +379,7 @@ Widget _switch(BuildContext context, IconData icon, Color tint, String title, St
 
 /// One choice from a short list, in a sheet that closes on the pick.
 Future<T?> chooseOne<T>(BuildContext context, String title, T current, List<(T, String, String?)> options) =>
-    showModalBottomSheet<T>(
+    showPickerPanel<T>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -486,8 +487,11 @@ class _ThemeSwatches extends StatelessWidget {
               button: true,
               selected: value == mode,
               label: label,
-              child: GestureDetector(
+              // Reachable with Tab, chosen with Enter or Space.
+              child: InkWell(
                 onTap: () => onChanged(mode),
+                borderRadius: BorderRadius.circular(8),
+                focusColor: t.accentSoft,
                 child: Column(children: [
                   Container(
                     height: 52,

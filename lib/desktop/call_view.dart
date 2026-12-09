@@ -105,10 +105,25 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
   /// The call waiting last shown, to clear the screen for it once.
   String _waitingShown = '';
 
+  /// The call and phase that last took the keyboard.
+  String _focusedFor = '';
+
   @override
   void initState() {
     super.initState();
     _tick;
+  }
+
+  /// The call screen takes the keyboard when a call rings or starts, so
+  /// Enter answers, Escape declines and digits are tones, even after a
+  /// click in a search box or a call placed from the dialer's field.
+  void _takeKeys(_Snap s) {
+    final key = '${s.s('callId')}|${s.phase == 'incoming' ? 'ring' : 'call'}|${s.map('waiting') != null}';
+    if (key == _focusedFor) return;
+    _focusedFor = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _sheet != 'transfer') _focus.requestFocus();
+    });
   }
 
   @override
@@ -223,6 +238,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           }
         }
         if (_sheet == 'quality' && s.details.isEmpty) _sheet = null;
+        _takeKeys(s);
         final body = widget.mini
             ? _miniCard(ink, s)
             : widget.compact && waiting != null

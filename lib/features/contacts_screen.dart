@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ui/panels.dart';
 import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
@@ -361,6 +364,17 @@ class _PersonRow extends ConsumerWidget {
     final title = name.isNotEmpty ? name : number;
     return InkWell(
       onTap: onTap,
+      // Desktop: call, message, copy at the pointer.
+      onSecondaryTapUp: isDesktop
+          ? (d) => unawaited(showRowMenu(context, d.globalPosition, [
+                (Icons.call_outlined, 'call'.tr(), onCall ?? () => placeCall(context, ref, number, name: name), danger: false),
+                if (ext)
+                  (Icons.chat_bubble_outline, 'message'.tr(),
+                      () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: number, title: title))),
+                      danger: false),
+                (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: number))), danger: false),
+              ]))
+          : null,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(20, 6, 8, 6),
         child: Row(children: [
@@ -499,7 +513,7 @@ class _AllowContacts extends StatelessWidget {
 /// Call, message, favourite; save an extension seen in calls to the phone's
 /// contacts, or hide it; remove one added by hand.
 Future<void> showPersonSheet(BuildContext context, {required String number, List<String>? numbers, String? name}) =>
-    showModalBottomSheet<void>(
+    showFormPanel<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
