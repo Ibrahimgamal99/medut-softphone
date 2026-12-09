@@ -2,7 +2,7 @@
 
 A softphone for any SIP PBX (Asterisk, FreeSWITCH, Kamailio, OpenSIPS, 3CX or
 a carrier SBC), built on [Medut-SDK](https://github.com/Ibrahimgamal99/Medut-SDK)
-2.0, which runs its own SIP and media stack on libre.
+2.2, which runs its own SIP and media stack on libre.
 The app is Flutter; on the phone the ringing and call screens are native. It
 runs on Android, iOS, Linux and Windows.
 

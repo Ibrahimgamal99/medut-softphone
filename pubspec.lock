@@ -433,11 +433,11 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/flutter"
-      ref: b6354b138a56483611723132922edfef8715219b
-      resolved-ref: b6354b138a56483611723132922edfef8715219b
+      ref: "127e7cc129bddc26b874ee84a843727303667083"
+      resolved-ref: "127e7cc129bddc26b874ee84a843727303667083"
       url: "https://github.com/Ibrahimgamal99/Medut-SDK.git"
     source: git
-    version: "2.0.0"
+    version: "2.2.0"
   menu_base:
     dependency: transitive
     description:
