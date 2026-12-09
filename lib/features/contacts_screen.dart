@@ -138,13 +138,19 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                 : contacts.contacts.where((c) => matchesQuery(q, [c.name, ...c.numbers])).toList();
             final nothing = q.isNotEmpty && system.isEmpty && phone.isEmpty;
 
-            // The address book as headings and rows, A to Z.
-            final entries = <(String, PhoneContact?)>[];
+            // The address book as headings and rows, A to Z: one heading per
+            // letter, even for a name its sort puts elsewhere (Turkish ı sorts
+            // after z, and heads as I).
+            final byLetter = <String, List<PhoneContact>>{};
             for (final c in phone) {
-              final letter = c.name.isEmpty ? '#' : c.name.characters.first.toUpperCase();
-              if (entries.isEmpty || entries.last.$1 != letter) entries.add((letter, null));
-              entries.add((letter, c));
+              byLetter.putIfAbsent(c.name.isEmpty ? '#' : c.name.characters.first.toUpperCase(), () => []).add(c);
             }
+            final entries = <(String, PhoneContact?)>[
+              for (final MapEntry(key: letter, value: people) in byLetter.entries) ...[
+                (letter, null),
+                for (final c in people) (letter, c),
+              ],
+            ];
             final letters = [for (final e in entries) if (e.$2 == null) e.$1];
             final strip = q.isEmpty && phone.length >= 15 && letters.length > 1;
             if (strip) WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
@@ -152,7 +158,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             final list = CustomScrollView(controller: _scroll, slivers: [
               SliverToBoxAdapter(
                 child: Column(key: _topKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  // On a computer the keypad beside the tabs has you and your status.
+                  // On a computer the keypad has you and your status.
                   if (q.isEmpty && !isDesktop) const _YouLine(),
                   if (favourites.isNotEmpty)
                     SizedBox(

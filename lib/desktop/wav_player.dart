@@ -71,6 +71,10 @@ class WavPlayer implements Playback {
   Timer? _end;
   int _gen = 0;
 
+  /// play() is making the stretched copy: not playing yet, but a speed
+  /// change or a seek must start it again, and Pause must stop it.
+  bool _starting = false;
+
   Duration get _position {
     final since = _since;
     final at = since == null ? _from : _from + DateTime.now().difference(since) * _speed;
@@ -123,13 +127,17 @@ class WavPlayer implements Playback {
 
   @override
   Future<void> play() async {
-    if (_path.isEmpty || _playing) return;
+    if (_path.isEmpty || _playing || _starting) return;
     if (_position >= (_duration ?? Duration.zero)) _from = Duration.zero;
     final gen = ++_gen;
     final stretch = _speed != 1 && _bits == 16 && _rate > 0;
-    if (stretch) _emit(ProcessingState.loading);
+    if (stretch) {
+      _starting = true;
+      _emit(ProcessingState.loading);
+    }
     final file = _from == Duration.zero && !stretch ? _path : await _slice(_from, stretch ? _speed : 1);
-    if (gen != _gen) return;
+    if (gen != _gen) return; // paused, sped up or moved meanwhile
+    _starting = false;
     _since = DateTime.now();
     _emit(ProcessingState.ready);
     final left = ((_duration ?? Duration.zero) - _from) * (1 / (stretch ? _speed : 1));
@@ -160,7 +168,7 @@ class WavPlayer implements Playback {
 
   @override
   Future<void> pause() async {
-    if (!_playing) return;
+    if (!_playing && !_starting) return;
     _from = _position;
     _since = null;
     _stopSound();
@@ -169,7 +177,7 @@ class WavPlayer implements Playback {
 
   @override
   Future<void> seek(Duration to) async {
-    final was = _playing;
+    final was = _playing || _starting;
     _stopSound();
     _since = null;
     _from = to < Duration.zero ? Duration.zero : to;
@@ -183,7 +191,7 @@ class WavPlayer implements Playback {
   @override
   Future<void> setSpeed(double speed) async {
     if (speed == _speed) return;
-    final was = _playing;
+    final was = _playing || _starting;
     final at = _position;
     _stopSound();
     _since = null;
@@ -201,6 +209,7 @@ class WavPlayer implements Playback {
 
   void _stopSound() {
     _gen++;
+    _starting = false;
     _end?.cancel();
     if (Platform.isWindows) {
       win.PlaySound(nullptr, 0, 0);

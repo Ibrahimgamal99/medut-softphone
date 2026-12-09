@@ -24,7 +24,7 @@ CallRecord _call(String number, String name) => CallRecord(
 
 class _FakeDb extends ChangeNotifier implements LocalDb {
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async =>
+  Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async =>
       [_call('220', 'Reception'), _call('01009876543', ''), _call('214', 'Sara Adel')];
 
   @override
@@ -106,5 +106,19 @@ void main() {
     final listTop = tester.getTopLeft(find.byType(CustomScrollView)).dy;
     expect(tester.getTopLeft(heading.first).dy - listTop, inInclusiveRange(0, 14));
     expect(find.text('Qa Person'), findsOneWidget);
+  });
+
+  testWidgets('one heading per letter, wherever a name sorts', (tester) async {
+    // Sorted by lower case, the dotless ı comes after z yet heads as I.
+    await pump(tester, book: const [
+      PhoneContact('Ilgaz Demir', ['01001000001']),
+      PhoneContact('Zeynep Kaya', ['01001000002']),
+      PhoneContact('ılgın Ak', ['01001000003']),
+    ]);
+    expect(tester.takeException(), isNull);
+    expect(find.text('I'), findsOneWidget);
+    expect(find.text('ılgın Ak'), findsOneWidget);
+    // Under I, above Z.
+    expect(tester.getTopLeft(find.text('ılgın Ak')).dy, lessThan(tester.getTopLeft(find.text('Z')).dy));
   });
 }
