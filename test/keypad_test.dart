@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,10 +13,12 @@ import 'package:medut_phone/features/dialer.dart';
 import 'package:medut_phone/sip/sip_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// An empty call history.
+/// A call history: empty unless a test fills it.
 class _FakeDb extends ChangeNotifier implements LocalDb {
+  List<CallRecord> records = const [];
+
   @override
-  Future<List<CallRecord>> calls({int limit = 300}) async => const [];
+  Future<List<CallRecord>> calls({int limit = 300}) async => records;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -38,9 +41,15 @@ void main() {
     store = await AccountStore.load();
   });
 
-  Future<void> pump(WidgetTester tester, Size size, {RegStatus status = RegStatus.registered, VoidCallback? onClose}) async {
+  CallRecord called(String number, String name) => CallRecord(
+        accountId: 'a1', accountName: 'Office PBX', number: number, name: name,
+        direction: CallDirection.outgoing, result: CallResult.answered, startedAt: DateTime(2026, 12, 1),
+      );
+
+  Future<void> pump(WidgetTester tester, Size size,
+      {RegStatus status = RegStatus.registered, VoidCallback? onClose, List<CallRecord> history = const []}) async {
     final settings = await AppSettings.load();
-    final db = _FakeDb();
+    final db = _FakeDb()..records = history;
     sip = SipService(store: store, settings: settings, db: db);
     sip.runtimes['a1'] = AccountRuntime(account, '')..status = status;
     tester.view.physicalSize = size;
@@ -82,6 +91,118 @@ void main() {
       expect(find.text('201'), findsOneWidget);
     });
   }
+
+  TextEditingController number(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField)).controller!;
+
+  Future<void> keys(WidgetTester tester, String digits) async {
+    for (final d in digits.split('')) {
+      await tester.tap(find.text(d).last);
+    }
+    await tester.pump();
+  }
+
+  testWidgets('keys go in at the cursor, delete takes the one before it', (tester) async {
+    await pump(tester, const Size(412, 915));
+    await keys(tester, '201');
+    final c = number(tester);
+    expect(c.text, '201');
+    c.selection = const TextSelection.collapsed(offset: 1);
+    await keys(tester, '9');
+    expect((c.text, c.selection.baseOffset), ('2901', 2));
+    await tester.tap(find.byTooltip('delete'));
+    expect((c.text, c.selection.baseOffset), ('201', 1));
+    c.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
+    await keys(tester, '5');
+    expect(c.text, '51');
+    await tester.longPress(find.byIcon(Icons.backspace_outlined));
+    expect(c.text, '');
+  });
+
+  testWidgets('the keys stay put while typing, as matches come and go', (tester) async {
+    await pump(tester, const Size(360, 640), history: [called('204', 'Sara'), called('2015550123', 'Omar')]);
+    Map<String, Rect> where() => {
+          for (final k in ['1', '5', '#']) k: tester.getRect(find.text(k).last),
+          'call': tester.getRect(find.byIcon(Icons.call).last),
+        };
+    final before = where();
+    await keys(tester, '20');
+    expect(find.text('Sara'), findsOneWidget);
+    expect(where(), before);
+    await keys(tester, '15550123987654321');
+    expect(tester.takeException(), isNull);
+    expect(where(), before);
+  });
+
+  testWidgets('Arabic-Indic and Persian digits come out as 0-9', (tester) async {
+    await pump(tester, const Size(412, 915));
+    await tester.enterText(find.byType(TextField), '٠١٠ ۱۲۳');
+    expect(number(tester).text, '010 123');
+    expect(dialDigits('+٢٠ ۹'), '+20 9');
+  });
+
+  testWidgets('with a letter typed, names and addresses match', (tester) async {
+    await pump(tester, const Size(412, 915), history: [called('204', 'Sara'), called('alice@pbx.example.com', '')]);
+    await tester.enterText(find.byType(TextField), 'sar');
+    await tester.pump();
+    expect(find.text('Sara', findRichText: true), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'alic');
+    await tester.pump();
+    expect(find.text('alice@pbx.example.com', findRichText: true), findsOneWidget);
+    expect(matchesByName('201'), isFalse);
+    expect(matchesByName('+20 (10) 55-1'), isFalse);
+    expect(matchesByName('sara'), isTrue);
+  });
+
+  testWidgets('Go with nothing typed brings back the last number called', (tester) async {
+    await pump(tester, const Size(412, 915), history: [called('204', 'Sara')]);
+    await tester.showKeyboard(find.byType(TextField));
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await tester.pumpAndSettle();
+    expect(number(tester).text, '204');
+  });
+
+  testWidgets('phone: the keyboard button swaps the keypad for the phone keyboard', (tester) async {
+    await pump(tester, const Size(360, 640));
+    TextField field() => tester.widget<TextField>(find.byType(TextField));
+    expect(field().keyboardType, TextInputType.none);
+    await tester.tap(find.byTooltip('dialTypeKeyboard'));
+    await tester.pumpAndSettle();
+    expect(field().keyboardType, TextInputType.visiblePassword);
+    expect(field().focusNode!.hasFocus, isTrue);
+    expect(find.text('5'), findsNothing);
+    expect(find.byIcon(Icons.call), findsOneWidget);
+    await tester.tap(find.byTooltip('dialShowKeypad'));
+    await tester.pumpAndSettle();
+    expect(field().keyboardType, TextInputType.none);
+    expect(find.text('5'), findsOneWidget);
+  });
+
+  testWidgets('desktop: typed with no field in use, a number goes into the dialer', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await pump(tester, const Size(412, 915));
+      expect(find.byTooltip('dialTypeKeyboard'), findsNothing);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final c = number(tester);
+      // A shortcut is not a number.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(c.text, '');
+      // The first key goes in and the field takes the keyboard; the rest
+      // reach it through the input method like any text field.
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await tester.pump();
+      expect(c.text, '3');
+      expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(c.text, '');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   testWidgets('a registered account says nothing about it', (tester) async {
     await pump(tester, const Size(360, 640));

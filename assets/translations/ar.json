@@ -64,6 +64,8 @@
   "tabContacts": "جهات الاتصال",
   "tabAccounts": "الحسابات",
   "dialHint": "رقم داخلي أو رقم هاتف أو عنوان SIP",
+  "dialTypeKeyboard": "الكتابة بلوحة المفاتيح",
+  "dialShowKeypad": "إظهار لوحة الأرقام",
   "voicemail": "البريد الصوتي",
   "returnToCall": "العودة إلى المكالمة",
   "available": "متاح",

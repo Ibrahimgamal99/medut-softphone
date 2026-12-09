@@ -25,6 +25,22 @@ Future<bool> ensureMic(BuildContext context) async {
   return s.isGranted;
 }
 
+/// The longest number or address the dialer takes.
+const maxDialLength = 128;
+
+/// A key that starts a number when typed on the desktop with no text field
+/// in use: digits (Arabic-Indic too), * # +, and letters for a name or address.
+final dialable = RegExp(r'^[0-9*#+a-zA-Z\u0660-\u0669\u06F0-\u06F9]$');
+
+/// Arabic-Indic and Persian digits as 0-9, one for one, so the cursor stays.
+String dialDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
+      final c = m[0]!.codeUnitAt(0);
+      return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
+    });
+
+/// A letter in what is typed: look it up by name and address, not digits.
+bool matchesByName(String typed) => RegExp(r'\p{L}', unicode: true).hasMatch(typed);
+
 Future<void> placeCall(BuildContext context, WidgetRef ref, String number, {String? accountId, String? name}) async {
   if (number.trim().isEmpty) return;
   if (!await ensureMic(context)) return;
@@ -56,7 +72,14 @@ class DialerScreen extends ConsumerStatefulWidget {
 }
 
 class _DialerScreenState extends ConsumerState<DialerScreen> {
-  String _number = '';
+  /// The number, with a cursor: keys go in where it stands, and the field's
+  /// own menu copies, pastes and selects.
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  String get _number => _ctrl.text;
+
+  /// The phone's own keyboard instead of the keypad, for a name or address.
+  bool _typing = false;
   String? _accountId;
   List<CallRecord> _recent = const [];
   // Kept from initState: ref can't be used in dispose.
@@ -65,14 +88,44 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
   @override
   void initState() {
     super.initState();
+    _ctrl.addListener(_changed);
     _loadRecent();
     _db.addListener(_loadRecent);
+    if (isDesktop) HardwareKeyboard.instance.addHandler(_typedAnywhere);
   }
 
   @override
   void dispose() {
+    if (isDesktop) HardwareKeyboard.instance.removeHandler(_typedAnywhere);
     _db.removeListener(_loadRecent);
+    _ctrl.removeListener(_changed);
+    _ctrl.dispose();
+    _focus.dispose();
     super.dispose();
+  }
+
+  void _changed() => setState(() {});
+
+  /// The whole number, the cursor after it.
+  void _set(String number) =>
+      _ctrl.value = TextEditingValue(text: number, selection: TextSelection.collapsed(offset: number.length));
+
+  /// Desktop: what is typed while no text field has the keyboard goes into
+  /// the number, so a number can be typed straight away.
+  bool _typedAnywhere(KeyEvent e) {
+    if (e is KeyUpEvent || !mounted || _focus.hasFocus) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isAltPressed || keys.isMetaPressed) return false;
+    final c = e.character;
+    if (c == null || c.length != 1 || !dialable.hasMatch(c)) return false;
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused != null && (focused.widget is EditableText || focused.findAncestorStateOfType<EditableTextState>() != null)) {
+      return false;
+    }
+    _focus.requestFocus();
+    _insert(dialDigits(c));
+    return true;
   }
 
   Future<void> _loadRecent() async {
@@ -87,34 +140,38 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 
   /// Live matches while dialing: colleagues (extensions), the
   /// phone's contacts and recent numbers whose NUMBER contains the typed
-  /// digits. When the list is long each source keeps a fair share.
+  /// digits, or, once a letter is typed, whose name or address contains
+  /// what is typed. When the list is long each source keeps a fair share.
   List<_Match> _matches(String query) {
-    final digits = query.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return const [];
+    final words = matchesByName(query);
+    final q = words ? query.trim().toLowerCase() : query.replaceAll(RegExp(r'\D'), '');
+    if (q.isEmpty) return const [];
     final watched = ref.read(settingsProvider).watched;
     final contacts = ref.read(contactsProvider).contacts;
-    final sig = '$digits|${watched.length}|${contacts.length}|${_recent.length}';
+    final sig = '$words|$q|${watched.length}|${contacts.length}|${_recent.length}';
     if (sig == _matchSig) return _matchCache;
 
     final seen = <String>{};
     final team = <_Match>[], phone = <_Match>[], recent = <_Match>[];
-    bool hit(String n) => n.replaceAll(RegExp(r'\D'), '').contains(digits);
+    bool hit(String name, String n) => words
+        ? name.toLowerCase().contains(q) || n.toLowerCase().contains(q)
+        : n.replaceAll(RegExp(r'\D'), '').contains(q);
     void add(List<_Match> l, String name, String number, _Source src) {
-      final key = number.replaceAll(RegExp(r'[^\d+]'), '');
+      final key = words ? number.toLowerCase() : number.replaceAll(RegExp(r'[^\d+]'), '');
       if (key.isEmpty || l.length >= 30 || !seen.add(key)) return;
       l.add(_Match(name: name, number: number, source: src));
     }
 
     for (final w in watched) {
-      if (hit(w.ext)) add(team, w.name, w.ext, _Source.team);
+      if (hit(w.name, w.ext)) add(team, w.name, w.ext, _Source.team);
     }
     for (final c in contacts) {
       for (final n in c.numbers) {
-        if (hit(n)) add(phone, c.name, n, _Source.contact);
+        if (hit(c.name, n)) add(phone, c.name, n, _Source.contact);
       }
     }
     for (final c in _recent) {
-      if (hit(c.number)) add(recent, c.name, c.number, _Source.recent);
+      if (hit(c.name, c.number)) add(recent, c.name, c.number, _Source.recent);
     }
 
     const maxTotal = 40;
@@ -135,13 +192,60 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 
   void _press(String d) {
     HapticFeedback.selectionClick();
-    setState(() => _number = (_number + d).length > 40 ? _number : _number + d);
+    _insert(d);
+  }
+
+  /// [s] in place of the selection, or where the cursor is (at the end
+  /// when the number was never touched).
+  void _insert(String s) {
+    final v = _ctrl.value;
+    if (v.text.length + s.length > maxDialLength) return;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    _ctrl.value = TextEditingValue(
+      text: v.text.replaceRange(sel.start, sel.end, s),
+      selection: TextSelection.collapsed(offset: sel.start + s.length),
+    );
+  }
+
+  /// The selection, or the character before the cursor.
+  void _backspace() {
+    final v = _ctrl.value;
+    if (v.text.isEmpty) return;
+    HapticFeedback.selectionClick();
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    if (!sel.isCollapsed) {
+      _ctrl.value =
+          TextEditingValue(text: v.text.replaceRange(sel.start, sel.end, ''), selection: TextSelection.collapsed(offset: sel.start));
+    } else if (sel.start > 0) {
+      _ctrl.value = TextEditingValue(
+          text: v.text.replaceRange(sel.start - 1, sel.start, ''), selection: TextSelection.collapsed(offset: sel.start - 1));
+    }
+  }
+
+  void _clear() {
+    if (_number.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    _ctrl.clear();
   }
 
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (text.isNotEmpty) setState(() => _number = text);
+    final text = dialDigits(data?.text?.trim() ?? '');
+    if (text.isNotEmpty) _set(text.length > maxDialLength ? text.substring(0, maxDialLength) : text);
+  }
+
+  /// Phone: the keypad or the phone's keyboard. The field takes the
+  /// keyboard's type when it connects, so it lets go and takes it again.
+  void _toggleTyping() {
+    HapticFeedback.selectionClick();
+    final typing = !_typing;
+    setState(() => _typing = typing);
+    _focus.unfocus();
+    if (typing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   Future<void> _call() async {
@@ -149,13 +253,13 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     if (_number.isEmpty) {
       // Empty: bring back the last number dialled, like a desk phone.
       final last = (await ref.read(dbProvider).calls(limit: 20)).where((c) => c.direction.name == 'outgoing').firstOrNull;
-      if (last != null) setState(() => _number = last.number);
+      if (last != null) _set(last.number);
       return;
     }
     if (!mounted) return;
-    await placeCall(context, ref, _number, accountId: _accountId);
+    await placeCall(context, ref, _number.trim(), accountId: _accountId);
     widget.addCallMode.value = false;
-    if (sip.hasCall) setState(() => _number = '');
+    if (sip.hasCall) _ctrl.clear();
   }
 
   Future<void> _pickAccount(String? selectedId) async {
@@ -254,36 +358,49 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                 ),
               ),
       ),
-      // Matches above the number, then the number and who it is.
+      // Matches above the number, then the number and who it is. A long
+      // press around the number pastes; on it, the field's own menu does.
       Expanded(
-        child: GestureDetector(
-          onLongPress: _paste,
-          behavior: HitTestBehavior.opaque,
-          child: Column(children: [
-            Expanded(
-              child: matches.isEmpty
-                  ? const SizedBox.shrink()
-                  : _MatchList(
-                      matches: matches,
-                      query: _number.replaceAll(RegExp(r'\D'), ''),
-                      onFill: (n) => setState(() => _number = n),
-                      onCall: (m) async {
-                        await placeCall(context, ref, m.number, accountId: _accountId, name: m.name);
-                        if (mounted) setState(() => _number = '');
-                      },
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(_number.isEmpty ? ' ' : _number,
-                    textDirection: ui.TextDirection.ltr,
-                    style: mono(context, size: 36, weight: FontWeight.w500, color: t.text)),
+        child: Column(children: [
+          Expanded(
+            child: matches.isEmpty
+                ? GestureDetector(onLongPress: _paste, behavior: HitTestBehavior.opaque)
+                : _MatchList(
+                    matches: matches,
+                    query: matchesByName(_number) ? _number.trim() : _number.replaceAll(RegExp(r'\D'), ''),
+                    onFill: _set,
+                    onCall: (m) async {
+                      await placeCall(context, ref, m.number, accountId: _accountId, name: m.name);
+                      if (mounted) _ctrl.clear();
+                    },
+                  ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: isDesktop ? 24 : 8),
+            child: Row(children: [
+              // The phone's keyboard, for a name or an address; balanced on
+              // the other side so the number stays in the middle.
+              if (!isDesktop)
+                SizedBox.square(
+                  dimension: 44,
+                  child: IconButton(
+                    tooltip: (_typing ? 'dialShowKeypad' : 'dialTypeKeyboard').tr(),
+                    onPressed: _toggleTyping,
+                    color: t.text2,
+                    icon: Icon(_typing ? Icons.dialpad : Icons.keyboard_outlined, size: 22),
+                  ),
+                ),
+              Expanded(
+                child: _NumberField(controller: _ctrl, focusNode: _focus, typing: _typing, onSubmit: _call),
               ),
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
+              if (!isDesktop) const SizedBox(width: 44),
+            ]),
+          ),
+          const SizedBox(height: 6),
+          GestureDetector(
+            onLongPress: _paste,
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox(
               height: 32,
               child: match != null
                   ? Center(
@@ -305,21 +422,24 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                       ? Center(child: Text('dialHint'.tr(), style: TextStyle(fontSize: 13, color: t.text2)))
                       : const SizedBox.shrink()),
             ),
-            const SizedBox(height: 10),
-          ]),
-        ),
+          ),
+          const SizedBox(height: 10),
+        ]),
       ),
       _Keypad(
+        // Under the phone's keyboard while typing: only Call and delete.
+        digits: !_typing,
         onKey: _press,
         onCall: _call,
-        onBackspace: _number.isEmpty ? null : () => setState(() => _number = _number.substring(0, _number.length - 1)),
-        onClear: () => setState(() => _number = ''),
+        onBackspace: _number.isEmpty ? null : _backspace,
+        onClear: _clear,
       ),
     ]);
   }
 
   /// Name (and presence colour) for what is typed: a watched colleague or a contact.
   (String, Color?)? _matchFor(String number) {
+    number = number.trim();
     if (number.length < 2) return null;
     final sip = ref.read(sipProvider);
     final t = context.t;
@@ -331,6 +451,73 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     }
     final name = ref.read(contactsProvider).nameFor(number);
     return name.isEmpty ? null : (name, null);
+  }
+}
+
+/// The number: big, in the middle, left to right in every language, with a
+/// cursor to put keys where they go and the field's own Copy / Paste /
+/// Select all. The phone's keyboard stays away unless [typing]: the keypad is
+/// the way in. Enter calls. A long number gets smaller before it scrolls.
+class _NumberField extends StatelessWidget {
+  const _NumberField({required this.controller, required this.focusNode, required this.typing, required this.onSubmit});
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool typing;
+  final VoidCallback onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final base = mono(context, size: 36, weight: FontWeight.w500, color: t.text);
+    return LayoutBuilder(builder: (context, box) {
+      final room = box.maxWidth - 8;
+      final tp = TextPainter(
+        text: TextSpan(text: controller.text, style: base),
+        textDirection: ui.TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final width = tp.width;
+      tp.dispose();
+      final size = width <= room ? 36.0 : math.max(20.0, 36 * room / width);
+      return TextField(
+        controller: controller,
+        focusNode: focusNode,
+        autofocus: isDesktop,
+        textAlign: TextAlign.center,
+        textDirection: ui.TextDirection.ltr,
+        keyboardType: isDesktop
+            ? TextInputType.text
+            // An address is matched letter for letter: no corrections.
+            : (typing ? TextInputType.visiblePassword : TextInputType.none),
+        textInputAction: TextInputAction.go,
+        autocorrect: false,
+        enableSuggestions: false,
+        showCursor: true,
+        inputFormatters: [_DialFormatter(), LengthLimitingTextInputFormatter(maxDialLength)],
+        onSubmitted: (_) => onSubmit(),
+        // Enter calls and the field keeps the keyboard.
+        onEditingComplete: () {},
+        style: base.copyWith(fontSize: size),
+        cursorColor: t.accent,
+        decoration: const InputDecoration(
+          filled: false,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          isDense: true,
+          contentPadding: EdgeInsets.symmetric(vertical: 4),
+        ),
+      );
+    });
+  }
+}
+
+class _DialFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = dialDigits(newValue.text);
+    return text == newValue.text ? newValue : newValue.copyWith(text: text);
   }
 }
 
@@ -372,7 +559,8 @@ class _AccountPill extends StatelessWidget {
 /// Round keys sized to the screen (smaller phones get smaller keys rather
 /// than a squeezed number area), then call and backspace.
 class _Keypad extends StatelessWidget {
-  const _Keypad({required this.onKey, required this.onCall, required this.onBackspace, required this.onClear});
+  const _Keypad({this.digits = true, required this.onKey, required this.onCall, required this.onBackspace, required this.onClear});
+  final bool digits;
   final ValueChanged<String> onKey;
   final VoidCallback onCall;
   final VoidCallback? onBackspace, onClear;
@@ -394,7 +582,7 @@ class _Keypad extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(children: [
-          for (var r = 0; r < 4; r++) ...[
+          for (var r = 0; r < (digits ? 4 : 0); r++) ...[
             row([
               for (final k in _keys.sublist(r * 3, r * 3 + 3))
                 _Key(
@@ -545,7 +733,7 @@ class _MatchList extends ConsumerWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  _words(context, label, const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                   if (m.name.isNotEmpty) _highlight(context, m.number),
                 ]),
               ),
@@ -561,10 +749,27 @@ class _MatchList extends ConsumerWidget {
     );
   }
 
+  /// [text] with what was typed in colour, when it was looked up by name.
+  Widget _words(BuildContext context, String text, TextStyle style) {
+    final at = matchesByName(query) ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+    if (at < 0 || at + query.length > text.length) return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    final on = style.copyWith(color: context.t.accentText);
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: text.substring(0, at), style: style),
+        TextSpan(text: text.substring(at, at + query.length), style: on),
+        TextSpan(text: text.substring(at + query.length), style: style),
+      ]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   /// The number with the typed digits in bold.
   Widget _highlight(BuildContext context, String number) {
     final t = context.t;
     final base = mono(context, size: 12);
+    if (matchesByName(query)) return _words(context, number, base);
     final digitsOnly = number.replaceAll(RegExp(r'\D'), '');
     final start = digitsOnly.indexOf(query);
     if (query.isEmpty || start < 0) return Text(number, style: base);

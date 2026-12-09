@@ -64,6 +64,8 @@
   "tabContacts": "Contacts",
   "tabAccounts": "Comptes",
   "dialHint": "Poste, numéro ou adresse SIP",
+  "dialTypeKeyboard": "Saisir au clavier",
+  "dialShowKeypad": "Afficher le pavé numérique",
   "voicemail": "Messagerie vocale",
   "returnToCall": "Revenir à l'appel",
   "available": "disponible",

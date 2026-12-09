@@ -64,6 +64,8 @@
   "tabContacts": "联系人",
   "tabAccounts": "账号",
   "dialHint": "分机号、号码或 SIP 地址",
+  "dialTypeKeyboard": "用键盘输入",
+  "dialShowKeypad": "显示拨号键盘",
   "voicemail": "语音信箱",
   "returnToCall": "返回通话",
   "available": "可用",

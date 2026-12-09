@@ -64,6 +64,8 @@
   "tabContacts": "Kontakte",
   "tabAccounts": "Konten",
   "dialHint": "Durchwahl, Nummer oder SIP-Adresse",
+  "dialTypeKeyboard": "Mit der Tastatur tippen",
+  "dialShowKeypad": "Tastenfeld zeigen",
   "voicemail": "Mailbox",
   "returnToCall": "Zurück zum Anruf",
   "available": "verfügbar",

@@ -64,6 +64,8 @@
   "tabContacts": "Kişiler",
   "tabAccounts": "Hesaplar",
   "dialHint": "Dahili, numara veya SIP adresi",
+  "dialTypeKeyboard": "Klavyeyle yaz",
+  "dialShowKeypad": "Tuş takımını göster",
   "voicemail": "Sesli mesaj",
   "returnToCall": "Aramaya dön",
   "available": "müsait",

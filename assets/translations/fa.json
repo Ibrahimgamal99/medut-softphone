@@ -64,6 +64,8 @@
   "tabContacts": "مخاطبین",
   "tabAccounts": "حساب‌ها",
   "dialHint": "داخلی، شماره یا نشانی SIP",
+  "dialTypeKeyboard": "تایپ با صفحه‌کلید",
+  "dialShowKeypad": "نمایش صفحه شماره‌گیر",
   "voicemail": "پست صوتی",
   "returnToCall": "بازگشت به تماس",
   "available": "در دسترس",
