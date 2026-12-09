@@ -10,7 +10,7 @@ import 'package:window_manager/window_manager.dart';
 import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
-import '../ui/widgets.dart' show NameText, initials;
+import '../ui/widgets.dart' show NameText, callClock, initials;
 import 'desktop_shell.dart';
 import 'engine.dart';
 
@@ -983,11 +983,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
     return t == key ? fallback : t;
   }
 
-  static String _clock(int startedMs) {
-    final sec = ((DateTime.now().millisecondsSinceEpoch - startedMs) ~/ 1000).clamp(0, 1 << 30);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return sec >= 3600 ? '${sec ~/ 3600}:${two(sec ~/ 60 % 60)}:${two(sec % 60)}' : '${two(sec ~/ 60)}:${two(sec % 60)}';
-  }
+  static String _clock(int startedMs) => callClock(DateTime.fromMillisecondsSinceEpoch(startedMs));
 
   Widget _qualityPill(_Ink ink, _Snap s, {bool chevron = false}) {
     final level = s.i('qualityLevel');

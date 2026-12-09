@@ -8,6 +8,7 @@ import 'package:medut_phone/core/db.dart';
 import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/sip/quality.dart';
 import 'package:medut_phone/sip/sip_service.dart';
+import 'package:medut_phone/ui/widgets.dart' show callClock;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -115,6 +116,12 @@ void main() {
 
   group('call quality grade', () {
     test('checking until a sample', () => expect(callQualityLevel(), 0));
+    test('a call clock', () {
+      final now = DateTime.now();
+      expect(callClock(now.subtract(const Duration(seconds: 65))), '01:05');
+      expect(callClock(now.subtract(const Duration(seconds: 3725))), '1:02:05');
+      expect(callClock(now.add(const Duration(seconds: 5))), '00:00');
+    });
     test('codec names as people write them', () {
       expect(codecLabel('opus'), 'Opus');
       expect(codecLabel('pcmu'), 'PCMU');

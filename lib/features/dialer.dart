@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../core/db.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../desktop/desktop_shell.dart';
 import '../desktop/platform.dart';
 import '../sip/sip_service.dart';
 import '../ui/widgets.dart';
@@ -154,6 +155,9 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
   bool _typedAnywhere(KeyEvent e) {
     if (e is KeyUpEvent || !mounted || _focus.hasFocus) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    // The call over the app takes its own keys (tones), and Flutter gives
+    // them to it as well as to this: a PIN must not land in the keypad.
+    if (DesktopShell.instance.callOpen.value && ref.read(sipProvider).hasCall) return false;
     final keys = HardwareKeyboard.instance;
     if (keys.isControlPressed || keys.isAltPressed || keys.isMetaPressed) return false;
     final c = e.character;

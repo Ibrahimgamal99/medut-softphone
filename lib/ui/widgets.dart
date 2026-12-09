@@ -6,6 +6,13 @@ import '../core/theme.dart';
 import '../sip/quality.dart';
 import '../sip/sip_service.dart';
 
+/// A call's clock since [since]: `04:07`, or `1:02:09` past an hour.
+String callClock(DateTime since) {
+  final sec = DateTime.now().difference(since).inSeconds.clamp(0, 1 << 30);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return sec >= 3600 ? '${sec ~/ 3600}:${two(sec ~/ 60 % 60)}:${two(sec % 60)}' : '${two(sec ~/ 60)}:${two(sec % 60)}';
+}
+
 /// Two letters for an avatar: first and second name, or a number's last two
 /// digits. Brackets and marks around a word are skipped: "(Sales) Omar" is SO.
 String initials(String s) {

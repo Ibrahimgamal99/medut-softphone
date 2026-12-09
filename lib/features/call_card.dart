@@ -94,7 +94,14 @@ class _CallCard extends StatefulWidget {
 }
 
 class _CallCardState extends State<_CallCard> {
-  late final Timer _tick = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  late final Timer _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // The clock moves every second, not only when the call's state changes.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
 
   @override
   void dispose() {
@@ -106,11 +113,7 @@ class _CallCardState extends State<_CallCard> {
     if (call.phase == Phase.held) return 'onHold'.tr();
     final since = call.answeredAt;
     if (since == null) return call.phase == Phase.incoming ? 'incomingCall'.tr() : 'calling'.tr();
-    final d = DateTime.now().difference(since);
-    final h = d.inHours;
-    final mm = (d.inMinutes % 60).toString().padLeft(2, '0');
-    final ss = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+    return callClock(since);
   }
 
   @override
