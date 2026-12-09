@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -160,6 +161,10 @@ class AppSettings extends ChangeNotifier {
   /// A number tapped in another app is called at once; off, it waits in the keypad.
   bool get linkOneTap => _b('linkOneTap', true);
   set linkOneTap(bool v) => _set('linkOneTap', v);
+
+  /// Android: the call in a small card over other apps while Medut is not on screen.
+  bool get callBubble => _b('callBubble', false);
+  set callBubble(bool v) => _set('callBubble', v);
   bool get showCallQuality => _b('showCallQuality', true);
   set showCallQuality(bool v) => _set('showCallQuality', v);
   Set<String> get blocked => (jsonDecode(_s('blocked', '[]')) as List).cast<String>().toSet();
@@ -214,6 +219,26 @@ class AppSettings extends ChangeNotifier {
   }
 
   set playbackSpeed(double v) => _set('playbackSpeed', v);
+
+  /// Desktop: where the small call window was left on the screen.
+  Offset? get miniWindowAt {
+    final x = _prefs.getDouble('miniWindowX'), y = _prefs.getDouble('miniWindowY');
+    return x == null || y == null ? null : Offset(x, y);
+  }
+
+  set miniWindowAt(Offset? v) {
+    if (v == null) return;
+    _prefs.setDouble('miniWindowX', v.dx);
+    _prefs.setDouble('miniWindowY', v.dy);
+  }
+
+  /// Where the floating call card was left: 0..1 across and down the free
+  /// space (top end by default, under the status bar).
+  Offset get callCardAt => Offset(_prefs.getDouble('callCardX') ?? 1, _prefs.getDouble('callCardY') ?? 0);
+  set callCardAt(Offset v) {
+    _prefs.setDouble('callCardX', v.dx);
+    _set('callCardY', v.dy);
+  }
 
   // Diagnostics
   bool get debugLogging => _b('debugLogging', false);

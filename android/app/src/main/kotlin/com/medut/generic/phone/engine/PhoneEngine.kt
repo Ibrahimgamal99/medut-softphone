@@ -23,6 +23,7 @@ import com.medut.generic.phone.CallState
 import com.medut.generic.phone.MainActivity
 import com.medut.generic.phone.NativeBridge
 import com.medut.generic.phone.call.CallActivity
+import com.medut.generic.phone.call.CallBubble
 import com.medut.generic.phone.call.CallNotifications
 import com.medut.generic.phone.call.CallWaitingTone
 import com.medut.generic.phone.service.MedutService
@@ -340,9 +341,12 @@ object PhoneEngine {
         override fun onActivityStarted(a: Activity) {
             startedActivities++
             if (startedActivities == 1) publishStatus()
+            CallBubble.sync(app)
         }
         override fun onActivityStopped(a: Activity) {
             startedActivities = (startedActivities - 1).coerceAtLeast(0)
+            // The call screen or the app went behind another app: the bubble, if wanted.
+            CallBubble.sync(app)
         }
         override fun onActivityResumed(a: Activity) {
             if (a is MainActivity) mainActivityResumed = true
@@ -1378,6 +1382,7 @@ object PhoneEngine {
         if (ac.phase != Phase.HELD) runCatching { ac.call.setMuted(on) }
         ac.muted = on
         push()
+        pushState() // the floating call card shows it too
     }
 
     private fun hold(ac: ActiveCall) {
@@ -1737,6 +1742,7 @@ object PhoneEngine {
     private fun push() {
         syncWaiting()
         CallState.update(snapshot())
+        CallBubble.sync(app)
         // Screen off at the ear, whichever screen is showing: a live call on
         // the earpiece. Off for speaker, headsets, ringing and idle.
         setProximity(calls.any { it.phase != Phase.INCOMING } && route == "earpiece")
@@ -1906,7 +1912,7 @@ object PhoneEngine {
         },
         "calls" to calls.map {
             mapOf("id" to it.id, "accountId" to it.runtime.cfg.id, "number" to it.number, "name" to it.name,
-                "phase" to it.phase.wire, "answeredAt" to it.answeredAt)
+                "phase" to it.phase.wire, "answeredAt" to it.answeredAt, "muted" to it.muted)
         },
         "focused" to focused?.id,
         "presence" to HashMap(presence),

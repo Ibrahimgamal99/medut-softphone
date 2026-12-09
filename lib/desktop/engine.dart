@@ -322,6 +322,8 @@ class DesktopEngine {
       case 'setPresenceTargets':
         _presenceTargets = [for (final t in args['targets'] as List? ?? const []) '$t'];
         await _syncSubscriptions();
+      case 'callAction':
+        await action(args['name'] as String? ?? '', Map<String, Object?>.from(args['args'] as Map? ?? const {}));
       case 'getLog':
         return EngineLog.read(args['kind'] as String? ?? 'conn', (args['since'] as num? ?? 0).toInt());
       case 'fullLog':
@@ -335,6 +337,7 @@ class DesktopEngine {
         break; // the tray badge follows the history
       case 'isBatteryExempt':
       case 'canUseFullScreenIntent':
+      case 'canDrawOverlays':
         return true; // phone settings: nothing to ask on a computer
     }
     return null;
@@ -1194,6 +1197,7 @@ class DesktopEngine {
     if (ac.phase != Phase.held) await _quiet(() => ac.call.mute(on: on));
     ac.muted = on;
     _push();
+    pushState(); // the floating call card shows it too
   }
 
   Future<void> _hold(ActiveCall ac) async {
@@ -1571,6 +1575,7 @@ class DesktopEngine {
               'name': c.name,
               'phase': c.phase.wire,
               'answeredAt': c.answeredAt?.millisecondsSinceEpoch ?? 0,
+              'muted': c.muted,
             },
         ],
         'focused': focused?.id,

@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import com.medut.generic.phone.call.CallActivity
+import com.medut.generic.phone.call.CallBubble
 import com.medut.generic.phone.engine.AccountCfg
 import com.medut.generic.phone.engine.EngineConfig
 import com.medut.generic.phone.engine.EngineLog
@@ -87,6 +88,13 @@ object NativeBridge {
                         engine.retryNow(call.argument<String>("id") ?: "")
                         result.success(null)
                     }
+                    // The floating call card: mute, hang up (the call screen's own actions).
+                    "callAction" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val a = call.argument<Map<String, Any?>>("args") ?: emptyMap()
+                        engine.action(call.argument<String>("name") ?: "", a)
+                        result.success(null)
+                    }
                     "dial" -> {
                         engine.dial(
                             call.argument<String>("number") ?: "",
@@ -134,6 +142,14 @@ object NativeBridge {
                         result.success(null)
                     }
                     "canUseFullScreenIntent" -> result.success(canUseFullScreenIntent())
+                    "canDrawOverlays" -> result.success(CallBubble.allowed(appContext))
+                    "openOverlaySettings" -> {
+                        appContext.startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${appContext.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        result.success(null)
+                    }
                     "openFullScreenIntentSettings" -> {
                         openFullScreenIntentSettings()
                         result.success(null)

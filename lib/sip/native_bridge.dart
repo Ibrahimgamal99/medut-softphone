@@ -148,6 +148,14 @@ class NativeBridge {
   Future<void> clearLog() => _invoke('clearLog');
 
   Future<void> openCallScreen() => _invoke('openCallScreen');
+
+  /// Android: may the app draw over other apps (the call bubble)?
+  Future<bool> canDrawOverlays() async => await _invoke<bool>('canDrawOverlays') ?? false;
+  Future<void> openOverlaySettings() => _invoke('openOverlaySettings');
+
+  /// A call-screen action from Flutter (the floating call card): toggleMute, hangup…
+  Future<void> callAction(String name, [Map<String, Object?> args = const {}]) =>
+      _invoke('callAction', {'name': name, 'args': args});
   Future<void> missedSeen() => _invoke('missedSeen');
 
   Future<bool> isBatteryExempt() async => await _invoke<bool>('isBatteryExempt') ?? true;

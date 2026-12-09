@@ -21,7 +21,9 @@ import 'engine.dart';
 
 /// How the window is shown: the app, or the small always-on-top card a call
 /// rings in while the app is hidden or behind other windows.
-enum WindowMode { normal, ringing }
+/// normal; ringing: the window is the ringing card; mini: the window is the
+/// small call card the call screen shrank to, on top of everything.
+enum WindowMode { normal, ringing, mini }
 
 /// The desktop around the app: the window (close keeps Medut in the tray),
 /// the tray icon and its menu, the ringing pop-up and notifications, links
@@ -34,6 +36,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   static const normalSize = Size(1040, 720);
   static const minSize = Size(360, 560);
   static const popupSize = Size(380, 216);
+  static const miniSize = Size(360, 76);
 
   final mode = ValueNotifier<WindowMode>(WindowMode.normal);
 
@@ -54,6 +57,10 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
 
   /// Window state before the ringing card replaced it.
   Rect? _savedBounds;
+
+  /// The window's place and size before it became the small call card.
+  Rect? _miniFrom;
+  Timer? _miniSave;
   bool _wasVisible = true, _wasMinimized = false;
 
   // ── Start-up ──────────────────────────────────────────────────────────────
@@ -90,13 +97,21 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     h.ringing = (on) => unawaited(_ringing(on));
     h.showCall = () {
       callOpen.value = true;
-      if (mode.value == WindowMode.normal) unawaited(showWindow());
+      if (mode.value == WindowMode.mini) {
+        unawaited(mini(false));
+      } else if (mode.value == WindowMode.normal) {
+        unawaited(showWindow());
+      }
     };
     h.openRoute = (route) {
       callOpen.value = false; // the chat or the Calls tab, not the call over them
-      unawaited(showWindow());
+      unawaited(mini(false).then((_) => showWindow()));
       NativeBridge.instance.deliver('openRoute', {'route': route});
     };
+    // The small card goes when the last call does.
+    _engine.snapshotNotifier.addListener(() {
+      if (mode.value == WindowMode.mini && _engine.calls.isEmpty) unawaited(mini(false));
+    });
     h.missed = (count, latest, title) => unawaited(_notify(_missedId, title, latest, route: 'activity'));
     h.message = (peer, who, body) => unawaited(_notify(_messageId, who, body, route: 'chat:$peer'));
     // A dropped call: the notification opens the keypad with its number, to call back.
@@ -132,6 +147,24 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
 
   @override
   void onWindowClose() => unawaited(_close());
+
+  /// The small card was dragged: remember where, for the next time.
+  @override
+  void onWindowMove() {
+    if (mode.value != WindowMode.mini) return;
+    _miniSave?.cancel();
+    _miniSave = Timer(const Duration(milliseconds: 400), () => unawaited(_saveMiniPlace()));
+  }
+
+  @override
+  void onWindowMoved() => onWindowMove();
+
+  Future<void> _saveMiniPlace() async {
+    if (mode.value != WindowMode.mini) return;
+    try {
+      _settings.miniWindowAt = await windowManager.getPosition();
+    } catch (_) {}
+  }
 
   /// Flutter asks before the window's close button ends the app: only Quit does.
   @override
@@ -209,7 +242,68 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   bool _wantRing = false;
   Future<void> _ringStep = Future.value();
 
+  // ── The small call card ─────────────────────────────────────────────────
+
+  /// [on]: the window becomes a small card with the call (who, time, mute,
+  /// hang up) on top of every other window, where it was left last time;
+  /// off: back to the window as it was. Each change waits for the one
+  /// before it, like the ringing card's.
+  Future<void> mini(bool on) {
+    return _ringStep = _ringStep.then((_) => on ? _enterMini() : _leaveMini()).catchError((Object e) {
+      debugPrint('small call window: $e');
+    });
+  }
+
+  Future<void> _enterMini() async {
+    if (mode.value != WindowMode.normal || _engine.calls.isEmpty) return;
+    _miniFrom = await windowManager.getBounds();
+    mode.value = WindowMode.mini;
+    callOpen.value = true;
+    await windowManager.setMinimumSize(const Size(260, 64));
+    if (await windowManager.isMinimized()) await windowManager.restore();
+    await windowManager.setSize(miniSize);
+    await windowManager.setPosition(await _miniPlace());
+    await windowManager.setAlwaysOnTop(true);
+    await windowManager.show();
+  }
+
+  Future<void> _leaveMini() async {
+    if (mode.value != WindowMode.mini) return;
+    _miniSave?.cancel();
+    await _saveMiniPlace();
+    mode.value = WindowMode.normal;
+    await windowManager.setAlwaysOnTop(false);
+    await windowManager.setMinimumSize(minSize);
+    final b = _miniFrom;
+    if (b != null) await windowManager.setBounds(b);
+    if (_engine.calls.isNotEmpty) callOpen.value = true; // the call, full size
+    await showWindow();
+  }
+
+  /// Where the card was left, if that is still on a screen; otherwise the
+  /// bottom end corner of the main screen.
+  Future<Offset> _miniPlace() async {
+    final saved = _settings.miniWindowAt;
+    if (saved != null) {
+      final card = saved & miniSize;
+      for (final d in await screenRetriever.getAllDisplays()) {
+        final area = (d.visiblePosition ?? Offset.zero) & (d.visibleSize ?? d.size);
+        if (area.contains(card.topLeft) && area.contains(card.bottomRight - const Offset(1, 1))) return saved;
+      }
+    }
+    final d = await screenRetriever.getPrimaryDisplay();
+    final at = d.visiblePosition ?? Offset.zero;
+    final area = d.visibleSize ?? d.size;
+    return Offset(at.dx + area.width - miniSize.width - 16, at.dy + area.height - miniSize.height - 16);
+  }
+
   Future<void> _applyRinging(bool on) async {
+    // A second call rings while the call is the small card: back to the
+    // full window, where the waiting call's choices fit.
+    if (on && mode.value == WindowMode.mini) {
+      await _leaveMini();
+      return;
+    }
     if (on && mode.value == WindowMode.ringing) return; // already the card
     if (on) {
       callOpen.value = true;

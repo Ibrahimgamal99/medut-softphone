@@ -62,6 +62,7 @@ class ActiveCall {
     required this.name,
     required this.phase,
     this.answeredAt,
+    this.muted = false,
   });
 
   final String id;
@@ -69,6 +70,7 @@ class ActiveCall {
   final String number, name;
   final Phase phase;
   final DateTime? answeredAt;
+  final bool muted;
 
   String get title => name.isNotEmpty ? name : number;
 }
@@ -170,6 +172,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     'addCallTitle', 'presenceOpen', 'presenceBusy', 'presenceClosed', 'presenceUnknown',
     // Notifications and notices
     'appName', 'keepAliveConnecting', 'keepAliveOn', 'missedCall', 'missedCalls',
+    'returnToCall', 'muted',
     'noAccount', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
     'reconnectingStay', 'callLost', 'callLostTitle', 'callBack',
     // Call waiting
@@ -213,6 +216,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
       'blocked': s.blocked.toList(),
       'keepAlive': s.keepAlive,
       'linkOneTap': s.linkOneTap,
+      'callBubble': s.callBubble,
       'status': s.status.name,
       'officeHours': s.officeHours,
       'officeDays': s.officeDays.join(','),
@@ -296,6 +300,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
               answeredAt: (c['answeredAt'] as num?) == null || (c['answeredAt'] as num) <= 0
                   ? null
                   : DateTime.fromMillisecondsSinceEpoch((c['answeredAt'] as num).toInt()),
+              muted: c['muted'] == true,
             ),
       ]);
     final f = st['focused'] as String?;
@@ -450,6 +455,9 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Opens the native call screen for the call that is up.
   void openCallScreen() => unawaited(_bridge.openCallScreen());
+
+  /// The focused call's mute or hang-up, from the floating call card.
+  void callAction(String name) => unawaited(_bridge.callAction(name, {if (focused != null) 'callId': focused!.id}));
 
   Future<void> sendMessage(String peer, String body, {String? accountId}) async {
     final error = await _bridge.sendMessage(peer, body, accountId: accountId);

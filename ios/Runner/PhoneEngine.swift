@@ -1132,6 +1132,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     if ac.phase != .held { try? ac.call.setMuted(on) }
     ac.muted = on
     push()
+    pushState() // the floating call card shows it too
   }
 
   private func hold(_ ac: ActiveCall) {
@@ -1602,7 +1603,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       },
       "calls": calls.map { c -> [String: Any] in
         ["id": c.id, "accountId": c.runtime.cfg.id, "number": c.number, "name": c.name, "phase": c.phase.rawValue,
-         "answeredAt": c.answeredAt.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0]
+         "answeredAt": c.answeredAt.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0, "muted": c.muted]
       },
       "focused": focused?.id as Any,
       "presence": presence,

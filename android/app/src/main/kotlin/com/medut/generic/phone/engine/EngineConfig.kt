@@ -95,6 +95,8 @@ class EngineConfig(private val j: JSONObject) {
     val keepAlive get() = b("keepAlive", true)
     /** A number tapped in another app is called at once; off, it waits in the keypad. */
     val linkOneTap get() = b("linkOneTap", true)
+    /** The call in a small card over other apps while the app is not on screen (CallBubble). */
+    val callBubble get() = b("callBubble", false)
 
     // Your status
     val status get() = s("status", "available")

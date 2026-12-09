@@ -106,6 +106,10 @@ final class MedutBridge {
     case "retry":
       engine.retryNow(args["id"] as? String ?? "")
       result(nil)
+    case "callAction":
+      // The floating call card: mute, hang up (the call screen's own actions).
+      engine.action(args["name"] as? String ?? "", args["args"] as? [String: Any] ?? [:])
+      result(nil)
     case "dial":
       engine.dial(args["number"] as? String ?? "", accountId: args["accountId"] as? String, name: args["name"] as? String)
       result(nil)
@@ -138,7 +142,7 @@ final class MedutBridge {
       result(nil)
     case "requestBatteryExemption", "openFullScreenIntentSettings":
       result(nil) // Android only
-    case "isBatteryExempt", "canUseFullScreenIntent":
+    case "isBatteryExempt", "canUseFullScreenIntent", "canDrawOverlays":
       result(true)
     default:
       result(FlutterMethodNotImplemented)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -10,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/accounts.dart' show codecNames, kCodecs;
 import '../core/providers.dart';
+import '../core/settings.dart' show AppSettings;
 import '../core/theme.dart';
 import '../core/db.dart';
 import '../core/language.dart';
@@ -38,6 +40,7 @@ class ReachabilityBanner extends ConsumerStatefulWidget {
 class _ReachabilityBannerState extends ConsumerState<ReachabilityBanner> with WidgetsBindingObserver {
   bool _battery = true;
   bool _fullScreen = true;
+  bool _overlay = true;
 
   @override
   void initState() {
@@ -60,10 +63,12 @@ class _ReachabilityBannerState extends ConsumerState<ReachabilityBanner> with Wi
   Future<void> _check() async {
     final b = await NativeBridge.instance.isBatteryExempt();
     final f = await NativeBridge.instance.canUseFullScreenIntent();
+    final o = await NativeBridge.instance.canDrawOverlays();
     if (mounted) {
       setState(() {
         _battery = b;
         _fullScreen = f;
+        _overlay = o;
       });
     }
   }
@@ -78,6 +83,8 @@ class _ReachabilityBannerState extends ConsumerState<ReachabilityBanner> with Wi
       if (settings.keepAlive && !_battery)
         _row(context, 'batteryOpt'.tr(), 'batteryOptOn'.tr(), NativeBridge.instance.requestBatteryExemption),
       if (!_fullScreen) _row(context, 'fullScreen'.tr(), 'fullScreenOff'.tr(), NativeBridge.instance.openFullScreenIntentSettings),
+      if (settings.callBubble && !_overlay)
+        _row(context, 'callBubble'.tr(), 'callBubbleOff'.tr(), NativeBridge.instance.openOverlaySettings),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -196,6 +203,9 @@ class SettingsScreen extends ConsumerWidget {
             ),
           _switch(context, Icons.touch_app_outlined, t.info, 'linkOneTap'.tr(), 'linkOneTapSub'.tr(), s.linkOneTap,
               (v) => s.linkOneTap = v),
+          if (Platform.isAndroid)
+            _switch(context, Icons.picture_in_picture_alt_outlined, t.success, 'callBubble'.tr(), 'callBubbleSub'.tr(),
+                s.callBubble, (v) => unawaited(_setCallBubble(context, s, v))),
           SettingsTile(
             icon: Icons.block,
             tint: t.danger,
@@ -326,6 +336,33 @@ class SettingsScreen extends ConsumerWidget {
     await f.writeAsString(csv);
     await Share.shareXFiles([XFile(f.path)]);
   }
+}
+
+/// Turning the call bubble on asks for "Display over other apps" first, with
+/// a word on why; the switch stays on, and the banner on top says when the
+/// permission is still missing.
+Future<void> _setCallBubble(BuildContext context, AppSettings s, bool on) async {
+  if (!on) {
+    s.callBubble = false;
+    return;
+  }
+  if (!await NativeBridge.instance.canDrawOverlays()) {
+    if (!context.mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('callBubble'.tr()),
+        content: Text('callBubbleAsk'.tr()),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('cancel'.tr())),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('allow'.tr())),
+        ],
+      ),
+    );
+    if (go != true) return;
+    await NativeBridge.instance.openOverlaySettings();
+  }
+  s.callBubble = true;
 }
 
 Widget _switch(BuildContext context, IconData icon, Color tint, String title, String? sub, bool value,

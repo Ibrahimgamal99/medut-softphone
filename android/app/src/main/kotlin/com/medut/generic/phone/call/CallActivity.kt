@@ -42,7 +42,7 @@ import com.medut.generic.phone.engine.PhoneEngine
  * phones show a call; the light theme uses the app's light page. Built once in
  * [CallActivity.onCreate]; a theme change under a live call recreates it.
  */
-private class Ink(val dark: Boolean) {
+internal class Ink(val dark: Boolean) {
     val ground = if (dark) 0xFF000000.toInt() else 0xFFF6F7F8.toInt()
     val text = if (dark) 0xFFECEFF2.toInt() else 0xFF111418.toInt()
     val text2 = if (dark) 0xADFFFFFF.toInt() else 0xFF454D56.toInt() // 68 % white, or the light secondary
@@ -75,6 +75,15 @@ private class Ink(val dark: Boolean) {
 
     /** White on the dark ink, black on the light page, at [alpha] (0–255). */
     fun tint(alpha: Int): Int = (alpha shl 24) or (if (dark) 0xFFFFFF else 0x000000)
+}
+
+/** Two letters for an avatar: first and second name, or a number's last two digits. */
+internal fun initialsOf(s: String): String {
+    val parts = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "?"
+    val first = parts[0]
+    if (first.firstOrNull()?.isLetter() != true) return first.takeLast(2)
+    return (parts[0].take(1) + (parts.getOrNull(1)?.take(1) ?: "")).uppercase()
 }
 
 /**
@@ -1319,13 +1328,7 @@ class CallActivity : Activity() {
         renderKeypad(snap)
     }
 
-    private fun initials(s: String): String {
-        val parts = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return "?"
-        val first = parts[0]
-        if (first.firstOrNull()?.isLetter() != true) return first.takeLast(2)
-        return (parts[0].take(1) + (parts.getOrNull(1)?.take(1) ?: "")).uppercase()
-    }
+    private fun initials(s: String): String = initialsOf(s)
 
     companion object {
         const val EXTRA_ANSWER = "medut_answer"

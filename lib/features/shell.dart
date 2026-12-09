@@ -11,8 +11,8 @@ import '../desktop/call_view.dart';
 import '../desktop/desktop_shell.dart';
 import '../desktop/platform.dart';
 import '../sip/native_bridge.dart';
-import '../sip/sip_service.dart';
 import 'activity.dart';
+import 'call_card.dart';
 import 'chat.dart';
 import 'dialer.dart';
 import 'contacts_screen.dart';
@@ -173,13 +173,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         bottom: false,
         child: Column(children: [
           if (!sip.online) const OfflineBar(),
-          if (sip.hasCall) _ReturnToCallBar(sip: sip),
           Expanded(
-            child: IndexedStack(index: _tab, children: const [
-              ActivityScreen(),
-              ContactsScreen(),
-              SettingsScreen(),
-            ]),
+            child: FloatingCallLayer(
+              child: IndexedStack(index: _tab, children: const [
+                ActivityScreen(),
+                ContactsScreen(),
+                SettingsScreen(),
+              ]),
+            ),
           ),
         ]),
       ),
@@ -210,54 +211,6 @@ class OfflineBar extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
             ),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _ReturnToCallBar extends StatefulWidget {
-  const _ReturnToCallBar({required this.sip});
-  final SipService sip;
-
-  @override
-  State<_ReturnToCallBar> createState() => _ReturnToCallBarState();
-}
-
-class _ReturnToCallBarState extends State<_ReturnToCallBar> {
-  late final Timer _tick = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
-
-  @override
-  void dispose() {
-    _tick.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.t;
-    final call = widget.sip.focused ?? widget.sip.calls.first;
-    final since = call.answeredAt;
-    final d = since == null ? null : DateTime.now().difference(since);
-    final time = d == null ? '' : ' · ${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
-    return Material(
-      color: t.success,
-      child: InkWell(
-        onTap: widget.sip.openCallScreen,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(children: [
-            Icon(Icons.call, size: 18, color: t.onSuccess),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text('${call.title}$time',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: t.onSuccess, fontWeight: FontWeight.w700)),
-            ),
-            Text('returnToCall'.tr(), style: TextStyle(color: t.onSuccess, fontWeight: FontWeight.w600, fontSize: 13)),
           ]),
         ),
       ),

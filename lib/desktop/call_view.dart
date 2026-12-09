@@ -8,6 +8,8 @@ import 'package:medut/medut.dart' show AudioDevice;
 
 import '../core/providers.dart';
 import '../core/theme.dart';
+import 'package:window_manager/window_manager.dart';
+
 import '../ui/widgets.dart' show initials;
 import 'desktop_shell.dart';
 import 'engine.dart';
@@ -71,8 +73,11 @@ extension type _Snap(Map<String, Object?> m) {
 /// snapshot and sends every tap to [DesktopEngine.action]. [compact] is the
 /// small ringing card the window becomes while a call rings in the background.
 class DesktopCallView extends ConsumerStatefulWidget {
-  const DesktopCallView({super.key, this.compact = false, this.embedded = false});
+  const DesktopCallView({super.key, this.compact = false, this.embedded = false, this.mini = false});
   final bool compact;
+
+  /// The window is the small call card on top of everything.
+  final bool mini;
 
   /// In the wide layout's pane, beside the tabs: nothing to minimise to.
   final bool embedded;
@@ -156,6 +161,10 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
         return KeyEventResult.handled;
       }
     }
+    if (k == LogicalKeyboardKey.escape && widget.mini) {
+      unawaited(DesktopShell.instance.mini(false));
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.escape) {
       if (_sheet != null) {
         _openSheet(null);
@@ -214,7 +223,9 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           }
         }
         if (_sheet == 'quality' && s.details.isEmpty) _sheet = null;
-        final body = widget.compact && waiting != null
+        final body = widget.mini
+            ? _miniCard(ink, s)
+            : widget.compact && waiting != null
             ? _waitingRingCard(ink, waiting)
             : widget.compact && s.phase == 'incoming'
             ? _ringCard(ink, s)
@@ -244,6 +255,59 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           ),
         );
       },
+    );
+  }
+
+  // ── The small window ──────────────────────────────────────────────────────
+
+  /// The whole window as a card: who and how long (drag here to move it),
+  /// mute, hang up, and back to the full window.
+  Widget _miniCard(_Ink ink, _Snap s) {
+    final (bg, fg) = ink.avatar(s.title);
+    final started = s.i('startedAt');
+    final muted = s.b('muted');
+    final line = s.b('held') || s.phase != 'active' || started <= 0 ? s.s('status') : _clock(started);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 8, 10),
+      child: Row(children: [
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => unawaited(windowManager.startDragging()),
+            onDoubleTap: () => unawaited(DesktopShell.instance.mini(false)),
+            child: Row(children: [
+              _disc(s.title, bg, fg, 40),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  Text(line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          color: s.s('link') == 'ok' && !s.b('held') ? ink.good : ink.text2,
+                          fontFeatures: const [FontFeature.tabularFigures()])),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+        IconButton(
+          tooltip: muted ? _l('unmute', 'Unmute') : _l('mute', 'Mute'),
+          onPressed: () => _act('toggleMute'),
+          style: IconButton.styleFrom(backgroundColor: muted ? ink.text : ink.pill),
+          icon: Icon(muted ? Icons.mic_off : Icons.mic_none, size: 20, color: muted ? ink.ground : ink.text),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: _l('trayHangUp', 'Hang up'),
+          onPressed: () => _act('hangup'),
+          style: IconButton.styleFrom(backgroundColor: ink.end),
+          icon: const Icon(Icons.call_end, size: 20, color: Colors.white),
+        ),
+        _iconButton(ink, Icons.open_in_full, _l('fullWindow', 'Full window'), () => unawaited(DesktopShell.instance.mini(false))),
+      ]),
     );
   }
 
@@ -434,7 +498,8 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                 child: Text(s.s('account'), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, color: ink.text2)),
               ),
-              const SizedBox(width: 44),
+              _iconButton(ink, Icons.picture_in_picture_alt_outlined, _l('miniWindow', 'Small window on top'),
+                  () => unawaited(DesktopShell.instance.mini(true))),
             ]),
             if (second != null && xfer == null)
               Container(
