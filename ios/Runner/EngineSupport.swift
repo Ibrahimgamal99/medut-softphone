@@ -434,6 +434,11 @@ enum Quality {
     return min(mosGrade, net)
   }
 
+  /// A codec as people write it: "opus" is Opus, the rest in capitals (PCMU, G722).
+  static func codecLabel(_ name: String) -> String {
+    name.lowercased() == "opus" ? "Opus" : name.uppercased()
+  }
+
   static func wordKey(_ level: Int) -> String {
     ["signalChecking", "signalPoor", "signalFair", "signalGood", "signalExcellent"][max(0, min(4, level))]
   }

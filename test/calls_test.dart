@@ -15,7 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final _now = DateTime.now();
 
-CallRecord _call(int id, String number, CallResult result, int minutesAgo, {String name = '', int sec = 0, String rec = '', double? mos, double? jitter}) =>
+CallRecord _call(int id, String number, CallResult result, int minutesAgo, {String name = '', int sec = 0, String rec = '', double? mos, double? jitter, String codec = ''}) =>
     CallRecord(
       id: id,
       accountId: 'a1',
@@ -29,6 +29,7 @@ CallRecord _call(int id, String number, CallResult result, int minutesAgo, {Stri
       recordingPath: rec,
       mos: mos,
       jitterMs: jitter,
+      codec: codec,
     );
 
 /// Newest first, as the database returns them.
@@ -38,7 +39,7 @@ final _history = [
   _call(3, '01009876543', CallResult.missed, 3),
   _call(4, '214', CallResult.answered, 4, name: 'Sara Adel', sec: 252, rec: '/rec/sara.wav'),
   _call(5, '0100 987 6543', CallResult.missed, 5),
-  _call(6, '220', CallResult.answered, 6, name: 'Reception', sec: 65, mos: 3.2, jitter: 34),
+  _call(6, '220', CallResult.answered, 6, name: 'Reception', sec: 65, mos: 3.2, jitter: 34, codec: 'pcmu'),
 ];
 
 final _messages = [
@@ -170,10 +171,12 @@ void main() {
     await tester.tap(find.text('Reception'));
     await tester.pumpAndSettle();
     expect(find.text('Fair'), findsOneWidget);
+    expect(find.text('PCMU'), findsOneWidget); // the codec on the quality row
     await tester.tap(find.text('Fair'));
     await tester.pumpAndSettle();
     expect(find.text('You heard'), findsOneWidget);
     expect(find.text('34 ms'), findsOneWidget);
+    expect(find.text('PCMU'), findsNWidgets(2)); // and among the figures
     await tester.tap(find.text('Technical details'));
     await tester.pumpAndSettle();
     expect(find.text('Call-ID'), findsOneWidget);

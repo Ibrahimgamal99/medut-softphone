@@ -335,6 +335,7 @@
   "signalFair": "Orta",
   "signalPoor": "Zayıf",
   "signalChecking": "Kontrol ediliyor…",
+  "qualityNotMeasured": "Ölçmek için çok kısa",
   "recordingsFolder": "Kayıtların konumu",
   "folderShared": "Telefon depolama alanı (varsayılan)",
   "folderSharedAndroid": "Dahili depolama › Recordings › Medut, Download ve DCIM'in yanında",

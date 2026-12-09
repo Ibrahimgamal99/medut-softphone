@@ -335,6 +335,7 @@
   "signalFair": "متوسط",
   "signalPoor": "ضعیف",
   "signalChecking": "در حال بررسی…",
+  "qualityNotMeasured": "برای سنجش خیلی کوتاه بود",
   "recordingsFolder": "ذخیره ضبط‌ها در",
   "folderShared": "حافظه تلفن (پیش‌فرض)",
   "folderSharedAndroid": "حافظه داخلی › Recordings › Medut، کنار Download و DCIM",

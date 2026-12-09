@@ -1536,7 +1536,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
         figure(l.label("qJitter", "Jitter"), tick?.jitterMs, 0, " ms", Quality.jitterTargetMs),
         figure(l.label("qLoss", "Packet loss"), tick?.lossPct, 1, " %", Quality.lossTargetPct),
         figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.rttTargetMs),
-        [l.label("qCodec", "Codec"), "\(s.codecName) \(s.codecClockRate / 1000) kHz"],
+        [l.label("qCodec", "Codec"), "\(Quality.codecLabel(s.codecName)) \(s.codecClockRate / 1000) kHz"],
         [l.label("qSrtp", "Encryption"), f.crypto.isEmpty ? l.label("encNone", "None") : f.crypto],
         [l.label("qIce", "Network path"), "\(s.iceLocalType)"],
         [l.label("qJbuf", "Jitter buffer"), "\(s.jitterBufferMs) ms"],

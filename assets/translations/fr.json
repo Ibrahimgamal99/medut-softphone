@@ -335,6 +335,7 @@
   "signalFair": "Correcte",
   "signalPoor": "Faible",
   "signalChecking": "Vérification…",
+  "qualityNotMeasured": "Trop courte pour être mesurée",
   "recordingsFolder": "Emplacement des enregistrements",
   "folderShared": "Stockage du téléphone (par défaut)",
   "folderSharedAndroid": "Stockage interne › Recordings › Medut, à côté de Download et DCIM",

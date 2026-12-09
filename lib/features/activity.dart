@@ -978,7 +978,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
               const SizedBox(height: 12),
               _RecordingPlayer(path: c.recordingPath, autoplay: widget.play),
             ],
-            if (c.hasQos) ...[
+            if (c.hasQos || c.codec.isNotEmpty) ...[
               const SizedBox(height: 12),
               _QualityRow(c, open: _figures, onTap: () => setState(() => _figures = !_figures)),
               if (_figures) ...[const SizedBox(height: 6), _QualityFigures(c)],
@@ -1055,12 +1055,26 @@ class _QualityRow extends StatelessWidget {
           child: Row(children: [
             QualityBars(mos: c.mos, rttMs: c.rttMs, jitterMs: c.jitterMs, lossPct: c.lossPct),
             const SizedBox(width: 8),
-            Text(qualityWordKey(level).tr(), style: TextStyle(color: qualityColor(t, level), fontSize: 14, fontWeight: FontWeight.w700)),
-            if (c.mos != null) ...[
-              const SizedBox(width: 8),
-              Text('MOS ${c.mos!.toStringAsFixed(1)}', style: mono(context, size: 12)),
-            ],
-            const Spacer(),
+            Expanded(
+              child: Row(children: [
+                // A call with audio but too short for figures still says which codec it used.
+                Flexible(
+                  child: Text(c.hasQos ? qualityWordKey(level).tr() : 'qualityNotMeasured'.tr(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.hasQos ? qualityColor(t, level) : t.text2, fontSize: 14, fontWeight: FontWeight.w700)),
+                ),
+                if (c.mos != null) ...[
+                  const SizedBox(width: 8),
+                  Text('MOS ${c.mos!.toStringAsFixed(1)}', style: mono(context, size: 12)),
+                ],
+                if (c.codec.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(codecLabel(c.codec), style: mono(context, size: 12, color: t.text2)),
+                ],
+                const SizedBox(width: 8),
+              ]),
+            ),
             Text('details'.tr(), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: t.text2)),
             AnimatedRotation(
               turns: open ? 0.5 : 0,
@@ -1101,7 +1115,7 @@ class _QualityFigures extends StatelessWidget {
       net('qJitter'.tr(), c.jitterMs, qosJitterTargetMs, (v) => '${v.round()} ms'),
       net('qLoss'.tr(), c.lossPct, qosLossTargetPct, (v) => '${v.toStringAsFixed(1)} %'),
       net('qRtt'.tr(), c.rttMs, qosRttTargetMs, (v) => '${v.round()} ms'),
-      _Tile(label: 'qCodec'.tr(), value: c.codec.isEmpty ? '—' : c.codec),
+      _Tile(label: 'qCodec'.tr(), value: c.codec.isEmpty ? '—' : codecLabel(c.codec)),
     ];
     return Column(spacing: 6, children: [
       for (var i = 0; i < tiles.length; i += 2)

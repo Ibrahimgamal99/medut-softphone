@@ -61,6 +61,10 @@ object Quality {
         return minOf(byMos, byNetwork)
     }
 
+    /** A codec as people write it: "opus" is Opus, the rest in capitals (PCMU, G722). */
+    fun codecLabel(name: String): String =
+        if (name.equals("opus", ignoreCase = true)) "Opus" else name.uppercase(java.util.Locale.ROOT)
+
     /** Translation key for the grade's word. */
     fun wordKey(level: Int): String = when (level) {
         4 -> "signalExcellent"

@@ -58,6 +58,9 @@ int callQualityLevel({double? mos, double? rttMs, double? jitterMs, double? loss
 }
 
 /// Translation key for the grade's word.
+/// A codec as people write it: "opus" is Opus, the rest in capitals (PCMU, G722).
+String codecLabel(String name) => name.toLowerCase() == 'opus' ? 'Opus' : name.toUpperCase();
+
 String qualityWordKey(int level) => switch (level) {
       4 => 'signalExcellent',
       3 => 'signalGood',

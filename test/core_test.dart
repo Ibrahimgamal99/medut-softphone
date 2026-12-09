@@ -115,6 +115,11 @@ void main() {
 
   group('call quality grade', () {
     test('checking until a sample', () => expect(callQualityLevel(), 0));
+    test('codec names as people write them', () {
+      expect(codecLabel('opus'), 'Opus');
+      expect(codecLabel('pcmu'), 'PCMU');
+      expect(codecLabel('G722'), 'G722');
+    });
     test('excellent needs a high MOS and clean network', () {
       expect(callQualityLevel(mos: 4.4, rttMs: 40, jitterMs: 5, lossPct: 0), 4);
       expect(callQualityLevel(rttMs: 40, jitterMs: 5, lossPct: 0), 3);

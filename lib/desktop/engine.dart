@@ -1525,7 +1525,7 @@ class DesktopEngine {
               _figure(l.label('qJitter', 'Jitter'), tick?.jitterMs, 0, ' ms', qosJitterTargetMs),
               _figure(l.label('qLoss', 'Packet loss'), tick?.lossPct, 1, ' %', qosLossTargetPct),
               _figure(l.label('qRtt', 'Round trip'), tick?.rttMs, 0, ' ms', qosRttTargetMs),
-              [l.label('qCodec', 'Codec'), '${s.codec} ${s.codecClockRate ~/ 1000} kHz'],
+              [l.label('qCodec', 'Codec'), '${codecLabel(s.codec)} ${s.codecClockRate ~/ 1000} kHz'],
               [l.label('qSrtp', 'Encryption'), f.crypto.isNotEmpty ? f.crypto : l.label('encNone', 'None')],
               [l.label('qIce', 'Network path'), s.iceLocalType.name],
               [l.label('qJbuf', 'Jitter buffer'), '${s.jitterBufferMs} ms'],

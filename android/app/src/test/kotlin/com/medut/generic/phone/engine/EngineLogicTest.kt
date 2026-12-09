@@ -14,6 +14,13 @@ import java.time.LocalDateTime
 class EngineLogicTest {
 
     @Test
+    fun codecNamesAsPeopleWriteThem() {
+        assertEquals("Opus", Quality.codecLabel("opus"))
+        assertEquals("PCMU", Quality.codecLabel("pcmu"))
+        assertEquals("G722", Quality.codecLabel("G722"))
+    }
+
+    @Test
     fun qualityGradeWeighsMosAndNetwork() {
         assertEquals(0, Quality.level(null, null, null, null))
         assertEquals(4, Quality.level(4.4, 40.0, 5.0, 0.0))

@@ -335,6 +335,7 @@
   "signalFair": "Razoável",
   "signalPoor": "Ruim",
   "signalChecking": "Verificando…",
+  "qualityNotMeasured": "Curta demais para medir",
   "recordingsFolder": "Salvar gravações em",
   "folderShared": "Armazenamento do telefone (padrão)",
   "folderSharedAndroid": "Armazenamento interno › Recordings › Medut, ao lado de Download e DCIM",

@@ -1878,7 +1878,7 @@ object PhoneEngine {
                 figure(l.label("qJitter", "Jitter"), tick?.jitterMs, 0, " ms", Quality.JITTER_TARGET_MS),
                 figure(l.label("qLoss", "Packet loss"), tick?.lossPct, 1, " %", Quality.LOSS_TARGET_PCT),
                 figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.RTT_TARGET_MS),
-                listOf(l.label("qCodec", "Codec"), "${s.codecName} ${s.codecClockRate / 1000} kHz"),
+                listOf(l.label("qCodec", "Codec"), "${Quality.codecLabel(s.codecName)} ${s.codecClockRate / 1000} kHz"),
                 listOf(l.label("qSrtp", "Encryption"), f.crypto.ifEmpty { l.label("encNone", "None") }),
                 listOf(l.label("qIce", "Network path"), s.iceLocalType.name.lowercase(Locale.ROOT)),
                 listOf(l.label("qJbuf", "Jitter buffer"), "${s.jitterBufferMs} ms"),
