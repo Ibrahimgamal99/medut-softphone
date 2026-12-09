@@ -317,6 +317,9 @@ class EngineLogicTest {
         assertEquals("$lri+201001234567$pdi", Numbers.ltrNumbers("+201001234567"))
         assertEquals("Sara · $lri+20 100 123 4567$pdi", Numbers.ltrNumbers("Sara · +20 100 123 4567"))
         assertEquals("1004", Numbers.ltrNumbers("1004"))
+        assertEquals("$lri*43$pdi", Numbers.ltrNumbers("*43"))
+        assertEquals("$lri*72*1002#$pdi", Numbers.ltrNumbers("*72*1002#"))
+        assertEquals("DND $lri*78$pdi / $lri*79$pdi", Numbers.ltrNumbers("DND *78 / *79"))
         assertEquals("Omar (Sales) · 1004", Numbers.ltrNumbers("Omar (Sales) · 1004"))
         assertEquals("سارة", Numbers.ltrNumbers("سارة"))
     }

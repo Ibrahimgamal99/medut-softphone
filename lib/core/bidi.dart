@@ -11,13 +11,13 @@ import 'dart:ui' show TextDirection;
 
 const _lri = '\u2066', _pdi = '\u2069';
 
-/// A number: an optional "+" or "(", digits, and the separators numbers are
-/// written with, ending on a digit.
-final _number = RegExp(r'[+(]?\d[\d\s().\-]*\d|\+\d');
+/// A number: an optional "+" or "(", digits, the separators numbers are
+/// written with, and the "*" and "#" of service codes (*43, *72*1002#).
+final _number = RegExp(r'[+(*#]?\d[\d\s().\-*#]*[\d*#]|[+*#]\d');
 
-/// Only a "+" or a separator inside a number can be reordered; plain digits
-/// already read left to right.
-final _reorderable = RegExp(r'\+\d|\d[\s().\-]+\d');
+/// Only a "+", "*", "#" or a separator inside a number can be reordered;
+/// plain digits already read left to right.
+final _reorderable = RegExp(r'[+*#]\d|\d[*#]|\d[\s().\-]+\d');
 
 /// [text] with each phone number in it kept left to right.
 String ltrNumbers(String text) {
@@ -48,8 +48,8 @@ TextDirection? directionOf(String text) {
 double? captionSpacing(String text, double spacing) => _arabic.hasMatch(text) ? null : spacing;
 
 /// Arabic-Indic and Persian digits as 0-9, one for one (so a cursor in the
-/// text stays where it was): the keypad, links, a pasted number.
-String dialDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
+/// text stays where it was): the keypad, links, a pasted number, a date.
+String latinDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
       final c = m[0]!.codeUnitAt(0);
       return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
     });

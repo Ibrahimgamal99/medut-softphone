@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/core/accounts.dart';
 import 'package:medut_phone/core/contacts.dart';
-import 'package:medut_phone/core/bidi.dart' show dialDigits;
+import 'package:medut_phone/core/bidi.dart' show latinDigits;
 import 'package:medut_phone/core/db.dart';
 import 'package:medut_phone/core/providers.dart';
 import 'package:medut_phone/core/settings.dart';
@@ -164,7 +164,7 @@ void main() {
     await pump(tester, const Size(412, 915));
     await tester.enterText(find.byType(TextField), '٠١٠ ۱۲۳');
     expect(number(tester).text, '010123');
-    expect(dialDigits('+٢٠ ۹'), '+20 9');
+    expect(latinDigits('+٢٠ ۹'), '+20 9');
   });
 
   testWidgets('numbers only: letters, spaces and dashes are left out', (tester) async {

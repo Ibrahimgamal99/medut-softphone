@@ -8,8 +8,9 @@ object Numbers {
     // isolate (U+2066 … U+2069) keeps a number whole and in order; the marks
     // are invisible.
 
-    private val numberRun = Regex("[+(]?\\d[\\d\\s().\\-]*\\d|\\+\\d")
-    private val reorderable = Regex("\\+\\d|\\d[\\s().\\-]+\\d")
+    // Service codes too: the "*" and "#" of *43 or *72*1002# flip the same way.
+    private val numberRun = Regex("[+(*#]?\\d[\\d\\s().\\-*#]*[\\d*#]|[+*#]\\d")
+    private val reorderable = Regex("[+*#]\\d|\\d[*#]|\\d[\\s().\\-]+\\d")
 
     /** [text] with each phone number in it kept left to right; plain digits and names as they are. */
     fun ltrNumbers(text: String): String {

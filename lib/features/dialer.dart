@@ -41,7 +41,7 @@ final dialable = RegExp(r'^[0-9*#+\u0660-\u0669\u06F0-\u06F9]$');
 /// What the keypad holds: numbers only, 0-9 * # + (Arabic-Indic and Persian
 /// digits as 0-9). Letters, spaces, dashes and brackets, typed or pasted,
 /// are left out: "+20 (100) 123-4567" is +201001234567.
-String dialOnly(String s) => dialDigits(s).replaceAll(RegExp(r'[^0-9*#+]'), '');
+String dialOnly(String s) => latinDigits(s).replaceAll(RegExp(r'[^0-9*#+]'), '');
 
 Future<void> placeCall(BuildContext context, WidgetRef ref, String number, {String? accountId, String? name}) async {
   if (number.trim().isEmpty) return;
@@ -168,7 +168,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     } else {
       _focus.requestFocus();
     }
-    _insert(dialDigits(c));
+    _insert(latinDigits(c));
     return true;
   }
 

@@ -15,6 +15,18 @@ void main() {
     expect(ltrNumbers('(02) 2555-1234'), '$lri(02) 2555-1234$pdi');
   });
 
+  test('service codes keep their "*" and "#" where they were', () {
+    expect(ltrNumbers('*43'), '$lri*43$pdi');
+    expect(ltrNumbers('*72*1002#'), '$lri*72*1002#$pdi');
+    expect(ltrNumbers('#31#0100'), '$lri#31#0100$pdi');
+    expect(ltrNumbers('DND *78 / *79'), 'DND $lri*78$pdi / $lri*79$pdi');
+    expect(ltrNumbers('*'), '*');
+  });
+
+  test('Farsi dates read with digits 0-9', () {
+    expect(latinDigits('۴ دسامبر ۲۰۲۶'), '4 دسامبر 2026');
+  });
+
   test('a number inside a line is isolated, the words are not', () {
     expect(ltrNumbers('Sara Ahmed · +201001234567'), 'Sara Ahmed · $lri+201001234567$pdi');
     expect(ltrNumbers('+20 100 +2'), '$lri+20 100$pdi $lri+2$pdi');

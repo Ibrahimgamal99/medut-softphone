@@ -583,8 +583,9 @@ enum Numbers {
   // In an Arabic line "+20 100 123 4567" comes out as "4567 123 100 20+": the
   // "+", spaces and dashes take the line's direction. A left-to-right isolate
   // (U+2066 … U+2069) keeps a number whole and in order; the marks are invisible.
-  private static let numberRun = try! NSRegularExpression(pattern: #"[+(]?\d[\d\s().\-]*\d|\+\d"#)
-  private static let reorderable = try! NSRegularExpression(pattern: #"\+\d|\d[\s().\-]+\d"#)
+  // Service codes too: the "*" and "#" of *43 or *72*1002# flip the same way.
+  private static let numberRun = try! NSRegularExpression(pattern: #"[+(*#]?\d[\d\s().\-*#]*[\d*#]|[+*#]\d"#)
+  private static let reorderable = try! NSRegularExpression(pattern: #"[+*#]\d|\d[*#]|\d[\s().\-]+\d"#)
 
   private static func hasReorderable(_ s: String) -> Bool {
     reorderable.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil

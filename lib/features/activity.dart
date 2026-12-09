@@ -164,7 +164,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
           final r = _more.range;
           final days = r == null
               ? 'anyDay'.tr()
-              : '${DateFormat.MMMd(ctx.locale.toString()).format(r.start)} – ${DateFormat.MMMd(ctx.locale.toString()).format(r.end)}';
+              : latinDigits('${DateFormat.MMMd(ctx.locale.toString()).format(r.start)} – ${DateFormat.MMMd(ctx.locale.toString()).format(r.end)}');
           return SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -390,7 +390,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     SliverMainAxisGroup(slivers: [
                       SliverPersistentHeader(
                         pinned: true,
-                        delegate: _DayHeader(_dayLabel(day), headerHeight, t.bg, t.text2),
+                        delegate: _DayHeader(_dayLabel(day, context.locale.toString()), headerHeight, t.bg, t.text2),
                       ),
                       SliverList.builder(
                         itemCount: rows.length,
@@ -583,13 +583,15 @@ class _Empty extends StatelessWidget {
   }
 }
 
-String _dayLabel(DateTime d) {
+/// Today, Yesterday, or the date in the app's language with digits 0-9
+/// (Farsi dates come in Persian digits).
+String _dayLabel(DateTime d, String locale) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(d.year, d.month, d.day);
   if (day == today) return 'today'.tr();
   if (day == today.subtract(const Duration(days: 1))) return 'yesterday'.tr();
-  return DateFormat.yMMMd().format(d);
+  return latinDigits(DateFormat.yMMMd(locale).format(d));
 }
 
 String _duration(int sec) => sec >= 3600
@@ -904,7 +906,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
   CallRecord get c => widget.c;
 
   String _when(DateTime d) {
-    final day = _dayLabel(d);
+    final day = _dayLabel(d, context.locale.toString());
     return '$day ${_hm(d)}';
   }
 
