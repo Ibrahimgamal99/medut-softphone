@@ -202,4 +202,31 @@ class EngineLogicTest {
         assertEquals("3 missed calls", cfg.label("missedCalls", "x", "n" to "3"))
         assertEquals("Fallback", cfg.label("absent", "Fallback"))
     }
+
+    @Test
+    fun sipStatusReadsTheCodeAndPhrase() {
+        assertEquals(180 to "Ringing", Numbers.sipStatus("180 Ringing"))
+        assertEquals(486 to "Busy Here", Numbers.sipStatus(" 486 Busy Here "))
+        assertNull(Numbers.sipStatus("Network unreachable"))
+        assertNull(Numbers.sipStatus(null))
+        assertNull(Numbers.sipStatus("1800 tokens"))
+    }
+
+    @Test
+    fun onlyA180MeansTheFarEndRings() {
+        assertTrue(Numbers.farEndRinging("180 Ringing"))
+        assertTrue(Numbers.farEndRinging(null))
+        assertTrue(Numbers.farEndRinging(""))
+        assertFalse(Numbers.farEndRinging("183 Session Progress"))
+    }
+
+    @Test
+    fun rangThenTimedOutIsNoAnswer() {
+        assertTrue(Numbers.rangOut(true, 480))
+        assertTrue(Numbers.rangOut(true, 408))
+        assertTrue(Numbers.rangOut(true, 503))
+        assertFalse(Numbers.rangOut(false, 480))
+        assertFalse(Numbers.rangOut(true, 486))
+        assertFalse(Numbers.rangOut(true, 603))
+    }
 }

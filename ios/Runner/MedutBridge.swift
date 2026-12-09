@@ -39,6 +39,10 @@ struct CallSnapshot {
     (raw["details"] as? [[Any]])?.map { $0.map { "\($0)" } } ?? []
   }
   var second: [String: Any]? { raw["second"] as? [String: Any] }
+  /// A call waiting: title, text and the labels of its three choices.
+  var waiting: [String: Any]? { raw["waiting"] as? [String: Any] }
+  /// The far end answered: Hold and Transfer are offered.
+  var answered: Bool { raw["answered"] as? Bool ?? true }
   /// A warm transfer under way: phase (calling | talking), status, hint, join, back.
   var transfer: [String: Any]? { raw["transfer"] as? [String: Any] }
   /// Outputs offered during the call: [{id, kind, name}].

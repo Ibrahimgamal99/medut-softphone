@@ -569,6 +569,26 @@ enum Numbers {
     uri.range(of: "^sips?:", options: [.regularExpression, .caseInsensitive]) != nil ? uri : "sip:\(uri)"
   }
 
+  /// "<code> <phrase>" of a SIP response at the start of [reason], or nil.
+  static func sipStatus(_ reason: String?) -> (code: Int, phrase: String)? {
+    guard let r = reason,
+          let m = r.range(of: "^\\s*[1-6]\\d\\d\\b", options: .regularExpression) else { return nil }
+    let code = Int(r[m].trimmingCharacters(in: .whitespaces)) ?? 0
+    return (code, r[m.upperBound...].trimmingCharacters(in: .whitespaces))
+  }
+
+  /// An outgoing call's RINGING means the far end rings with "180 Ringing".
+  /// "183 Session Progress" is early media only (a carrier announcement
+  /// rides on one). No status at all reads as ringing.
+  static func farEndRinging(_ reason: String?) -> Bool {
+    guard let st = sipStatus(reason) else { return true }
+    return st.code == 180
+  }
+
+  /// Rang, then ended with a timeout-like status (408 / 480, or 503 when a
+  /// PBX's ring time runs out): nobody picked up. Anything else was refused.
+  static func rangOut(_ rang: Bool, _ code: Int) -> Bool { rang && [408, 480, 503].contains(code) }
+
   /// The same number however it is written: the last nine digits.
   static func sameNumber(_ a: String, _ b: String) -> Bool {
     func tail(_ n: String) -> String {
@@ -749,6 +769,30 @@ enum AppData {
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try? url.setResourceValues(values)
+    }
+  }
+}
+
+/// The microphone, asked through AVAudioSession (the session the stack
+/// captures on) if it never was. Bounded, so a prompt that cannot show never
+/// holds an answer back; a refusal still answers (the call is up, only silent).
+enum MicPermission {
+  static func ensure(_ done: @escaping (Bool) -> Void) {
+    let session = AVAudioSession.sharedInstance()
+    switch session.recordPermission {
+    case .granted: done(true)
+    case .denied: done(false)
+    default:
+      var finished = false
+      let finish: (Bool) -> Void = { granted in
+        DispatchQueue.main.async {
+          if finished { return }
+          finished = true
+          done(granted)
+        }
+      }
+      session.requestRecordPermission { finish($0) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish(false) }
     }
   }
 }

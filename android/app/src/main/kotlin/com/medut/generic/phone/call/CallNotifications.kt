@@ -24,6 +24,7 @@ object CallNotifications {
     const val ID_INCOMING = 1001
     const val ID_SERVICE = 1002
     const val ID_MISSED = 1003
+    const val ID_WAITING = 1004
 
     private const val BRAND = 0xFF0F8EB8.toInt() // the brand cyan, white text stays readable
 
@@ -112,6 +113,34 @@ object CallNotifications {
 
     fun cancelIncoming(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_INCOMING)
+    }
+
+    /**
+     * A call waiting while the call screen is not in front: who is calling,
+     * with Decline and Hold & answer. Plain actions, not CallStyle (that one
+     * wants a full-screen intent, and a call waiting must not take the screen).
+     */
+    fun showWaiting(context: Context, title: String, text: String, decline: String, holdAnswer: String) {
+        val n = NotificationCompat.Builder(context, CH_INCOMING)
+            .setSmallIcon(R.drawable.ic_stat_medut)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(callScreenIntent(context, 30))
+            .addAction(0, decline, actionIntent(context, CallActionReceiver.DECLINE_WAITING, 31))
+            // Opens the call screen, which answers: a broadcast may not start it.
+            .addAction(0, holdAnswer, PendingIntent.getActivity(context, 32,
+                CallActivity.intent(context).putExtra(CallActivity.EXTRA_ACCEPT_WAITING, true), flags()))
+            .build()
+        notify(context, ID_WAITING, n)
+    }
+
+    fun cancelWaiting(context: Context) {
+        NotificationManagerCompat.from(context).cancel(ID_WAITING)
     }
 
     /**

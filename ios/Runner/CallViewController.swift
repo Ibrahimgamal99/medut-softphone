@@ -99,6 +99,22 @@ final class CallViewController: UIViewController {
   private let secondRow = UIStackView()
   private let secondText = UILabel()
   private let secondSwap = UIButton(type: .system)
+  /// The held call's text and answer time: its timer runs in the pill.
+  private var secondBase = ""
+  private var secondStartedAt: Double = 0
+
+  // Call waiting: who is calling, then Decline / End & answer / Hold & answer.
+  private let waitingCard = UIStackView()
+  private let waitingTitle = UILabel()
+  private let waitingText = UILabel()
+  private let waitingChoices = UIStackView()
+  private let waitingDecline = UIButton(type: .system)
+  private let waitingEnd = UIButton(type: .system)
+  private let waitingHold = UIButton(type: .system)
+  /// The waiting call last shown, to clear the screen for it once.
+  private var waitingShown = ""
+  private var transferButton: UIButton!
+  private let transferMute = UIButton(type: .system)
   private let avatar = RingAvatar(size: 148, fontSize: 36)
   private let nameLabel = UILabel()
   private let timerLabel = UILabel()
@@ -229,13 +245,39 @@ final class CallViewController: UIViewController {
 
     if let second = s.second, s.transfer == nil {
       secondRow.isHidden = false
-      secondText.text = second["text"] as? String
+      secondBase = second["text"] as? String
         ?? "\(second["name"] as? String ?? "") · \(s.label("onHold", "On hold"))"
+      secondStartedAt = (second["startedAt"] as? NSNumber)?.doubleValue ?? 0
+      secondText.text = secondStartedAt > 0 ? "\(secondBase) · \(clock(secondStartedAt))" : secondBase
       secondSwap.setTitle(second["label"] as? String ?? s.label("swap", "Swap"), for: .normal)
       secondAction = second["action"] as? String ?? "swap"
     } else {
       secondRow.isHidden = true
+      secondStartedAt = 0
     }
+
+    if let w = s.waiting {
+      let title = w["title"] as? String ?? ""
+      waitingTitle.text = title
+      waitingText.text = "↙ " + (w["text"] as? String ?? s.label("callWaiting", "Call waiting"))
+      waitingDecline.setTitle(w["decline"] as? String ?? s.label("decline", "Decline"), for: .normal)
+      waitingEnd.setTitle(w["endAnswer"] as? String ?? s.label("endAndAnswer", "End & answer"), for: .normal)
+      waitingHold.setTitle(w["holdAnswer"] as? String ?? s.label("holdAndAnswer", "Hold & answer"), for: .normal)
+      // A ringing call is never left unseen under a sheet or the keypad.
+      let key = "\(s.callId)|\(title)"
+      if key != waitingShown {
+        waitingShown = key
+        if !transferSheet.isHidden { closeTransfer() }
+        sheetOpen = false
+        if !keypad.isHidden { showKeypad(false) }
+      }
+      view.setNeedsLayout()
+    } else {
+      waitingShown = ""
+    }
+    waitingCard.isHidden = s.waiting == nil
+    // The avatar steps aside for the card, so the controls stay on screen.
+    avatar.isHidden = s.waiting != nil
 
     setDock("mute", s.muted ? "mic.slash.fill" : "mic.fill", s.label("mute", "Mute"), on: s.muted)
     let routeLabel = s.route == "bluetooth" ? s.label("bluetooth", "Bluetooth")
@@ -251,6 +293,15 @@ final class CallViewController: UIViewController {
       setDock("third", "circle.grid.3x3.fill", s.label("keypad", "Keypad"), on: false)
     }
     setDock("hold", "pause.fill", s.held ? s.label("resume", "Resume") : s.label("hold", "Hold"), on: s.held)
+    // Hold and Transfer wait, greyed, for the far end to answer.
+    if let hold = dock["hold"] {
+      hold.0.isEnabled = s.answered
+      hold.0.alpha = s.answered ? 1 : 0.4
+      hold.1.alpha = hold.0.alpha
+    }
+    transferButton.isEnabled = s.answered
+    transferButton.alpha = s.answered ? 1 : 0.4
+    transferLabel.alpha = transferButton.alpha
     transferLabel.text = s.label("transfer", "Transfer")
     moreLabel.text = s.label("more", "More")
     keypadHide.setTitle(s.label("hide", "Hide"), for: .normal)
@@ -283,16 +334,35 @@ final class CallViewController: UIViewController {
     }
   }
 
+  /// "01:23" since a wall-clock time in milliseconds.
+  private func clock(_ since: Double) -> String {
+    let sec = max(0, Int(Date().timeIntervalSince1970 - since / 1000))
+    return sec >= 3600
+      ? String(format: "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+      : String(format: "%02d:%02d", sec / 60, sec % 60)
+  }
+
+  /// The call-waiting choices side by side while every label fits on one
+  /// line; one under the other as soon as one wouldn't.
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let width = waitingChoices.bounds.width
+    guard width > 0 else { return }
+    let share = (width - waitingChoices.spacing * 2) / 3
+    let fits = [waitingDecline, waitingEnd, waitingHold].allSatisfy { $0.intrinsicContentSize.width <= share }
+    let axis: NSLayoutConstraint.Axis = fits ? .horizontal : .vertical
+    if waitingChoices.axis != axis { waitingChoices.axis = axis }
+  }
+
   private func updateTimer() {
+    // How long the other call has been on: "Sara · On hold · 01:23".
+    if secondStartedAt > 0 { secondText.text = "\(secondBase) · \(clock(secondStartedAt))" }
     guard snap.startedAt > 0 else {
       timerLabel.isHidden = true
       return
     }
     timerLabel.isHidden = false
-    let sec = max(0, Int(Date().timeIntervalSince1970 - snap.startedAt / 1000))
-    timerLabel.text = sec >= 3600
-      ? String(format: "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
-      : String(format: "%02d:%02d", sec / 60, sec % 60)
+    timerLabel.text = clock(snap.startedAt)
   }
 
   private func close() {
@@ -320,6 +390,10 @@ final class CallViewController: UIViewController {
   }
 
   @objc private func tapSwap() { PhoneEngine.shared.action(secondAction) }
+  @objc private func tapWaitingDecline() { PhoneEngine.shared.action("declineWaiting") }
+  @objc private func tapWaitingEnd() { PhoneEngine.shared.action("acceptWaiting", ["endCurrent": true]) }
+  @objc private func tapWaitingHold() { PhoneEngine.shared.action("acceptWaiting", ["endCurrent": false]) }
+  @objc private func tapTransferMute() { PhoneEngine.shared.action("toggleMute") }
   @objc private func tapHangup() { PhoneEngine.shared.action("hangup") }
   @objc private func tapXferBack() { PhoneEngine.shared.action("cancelTransfer") }
   @objc private func tapXferJoin() { PhoneEngine.shared.action("completeTransfer") }
@@ -429,6 +503,7 @@ final class CallViewController: UIViewController {
   // MARK: Transfer
 
   @objc private func tapTransfer() {
+    guard snap.answered else { return }
     transferInput.text = ""
     transferSheet.isHidden = false
     dim.isHidden = false
@@ -461,6 +536,9 @@ final class CallViewController: UIViewController {
   /// Title, the matching Team list with presence, and the two ways to transfer.
   private func renderTransfer(_ s: CallSnapshot) {
     transferTitle.text = s.label("transferWho", "Transfer {a}").replacingOccurrences(of: "{a}", with: s.title)
+    transferMute.setTitle(s.muted ? s.label("unmute", "Unmute") : s.label("mute", "Mute"), for: .normal)
+    transferMute.backgroundColor = s.muted ? Ink.text : Ink.fill
+    transferMute.setTitleColor(s.muted ? Ink.ground : Ink.text, for: .normal)
     transferInput.attributedPlaceholder = NSAttributedString(
       string: s.label("transferTo", "Transfer to (extension or number)"),
       attributes: [.foregroundColor: Ink.text2])
@@ -612,6 +690,37 @@ final class CallViewController: UIViewController {
     secondRow.alignment = .center
     secondRow.addArrangedSubview(secondPill)
 
+    // Call waiting: who is calling, Decline / End & answer / Hold & answer.
+    style(waitingTitle, 17, .heavy)
+    waitingTitle.lineBreakMode = .byTruncatingTail
+    style(waitingText, 12.5, .semibold, color: Ink.good)
+    for (b, bg, fg, sel) in [(waitingDecline, Ink.end, UIColor.white, #selector(tapWaitingDecline)),
+                             (waitingEnd, Ink.fill, Ink.text, #selector(tapWaitingEnd)),
+                             (waitingHold, Ink.good, Ink.onGood, #selector(tapWaitingHold))] {
+      b.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
+      b.titleLabel?.adjustsFontForContentSizeCategory = true
+      b.setTitleColor(fg, for: .normal)
+      b.backgroundColor = bg
+      b.layer.cornerRadius = 22
+      b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+      b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      b.addTarget(self, action: sel, for: .touchUpInside)
+      waitingChoices.addArrangedSubview(b)
+    }
+    waitingChoices.axis = .horizontal
+    waitingChoices.distribution = .fillEqually
+    waitingChoices.spacing = 8
+    [waitingTitle, waitingText, waitingChoices].forEach { waitingCard.addArrangedSubview($0) }
+    waitingCard.axis = .vertical
+    waitingCard.alignment = .fill
+    waitingCard.spacing = 6
+    waitingCard.setCustomSpacing(12, after: waitingText)
+    waitingCard.isLayoutMarginsRelativeArrangement = true
+    waitingCard.layoutMargins = UIEdgeInsets(top: 12, left: 14, bottom: 14, right: 14)
+    waitingCard.backgroundColor = Ink.pill
+    waitingCard.layer.cornerRadius = 22
+    waitingCard.isHidden = true
+
     // Caller, time, quality, tags
     style(nameLabel, 30, .heavy)
     nameLabel.adjustsFontSizeToFitWidth = true
@@ -658,7 +767,7 @@ final class CallViewController: UIViewController {
     }
 
     // Transfer · End · More
-    let transferButton = roundButton(46, symbol: "arrow.turn.up.right", bg: Ink.fill, tint: Ink.text, action: #selector(tapTransfer))
+    transferButton = roundButton(46, symbol: "arrow.turn.up.right", bg: Ink.fill, tint: Ink.text, action: #selector(tapTransfer))
     let hang = UIButton(type: .system)
     hang.setImage(UIImage(systemName: "phone.down.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold)), for: .normal)
     hang.tintColor = .white
@@ -704,6 +813,8 @@ final class CallViewController: UIViewController {
     let spacerMid = UIView()
     stack.addArrangedSubview(header)
     stack.addArrangedSubview(secondRow)
+    stack.addArrangedSubview(waitingCard)
+    stack.setCustomSpacing(10, after: secondRow)
     stack.addArrangedSubview(spacerTop)
     stack.addArrangedSubview(caller)
     stack.addArrangedSubview(xferBar)
@@ -766,7 +877,18 @@ final class CallViewController: UIViewController {
     }
     blindOption = option("arrow.turn.up.right", #selector(tapBlind))
     warmOption = option("person.2.fill", #selector(tapWarm))
-    let content = UIStackView(arrangedSubviews: [transferTitle, transferInput, transferList, blindOption, warmOption])
+    // The dock is under the sheet: Mute comes along.
+    transferMute.titleLabel?.font = .systemFont(ofSize: 13, weight: .bold)
+    transferMute.layer.cornerRadius = 17
+    transferMute.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
+    transferMute.setContentHuggingPriority(.required, for: .horizontal)
+    transferMute.setContentCompressionResistancePriority(.required, for: .horizontal)
+    transferMute.addTarget(self, action: #selector(tapTransferMute), for: .touchUpInside)
+    let titleRow = UIStackView(arrangedSubviews: [transferTitle, transferMute])
+    titleRow.axis = .horizontal
+    titleRow.alignment = .center
+    titleRow.spacing = 8
+    let content = UIStackView(arrangedSubviews: [titleRow, transferInput, transferList, blindOption, warmOption])
     content.axis = .vertical
     content.spacing = 10
     content.translatesAutoresizingMaskIntoConstraints = false

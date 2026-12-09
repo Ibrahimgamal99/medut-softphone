@@ -15,6 +15,7 @@ class CallActionReceiver : BroadcastReceiver() {
                 PhoneEngine.action("decline")
             }
             HANGUP -> PhoneEngine.action("hangup")
+            DECLINE_WAITING -> PhoneEngine.action("declineWaiting")
             TOGGLE_MUTE -> PhoneEngine.action("toggleMute")
             TOGGLE_SPEAKER -> PhoneEngine.action("toggleSpeaker")
         }
@@ -23,6 +24,7 @@ class CallActionReceiver : BroadcastReceiver() {
     companion object {
         const val DECLINE = "com.medut.generic.phone.DECLINE"
         const val HANGUP = "com.medut.generic.phone.HANGUP"
+        const val DECLINE_WAITING = "com.medut.generic.phone.DECLINE_WAITING"
         const val TOGGLE_MUTE = "com.medut.generic.phone.TOGGLE_MUTE"
         const val TOGGLE_SPEAKER = "com.medut.generic.phone.TOGGLE_SPEAKER"
     }

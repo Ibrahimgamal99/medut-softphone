@@ -178,6 +178,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
                                            name: AVAudioSession.routeChangeNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
                                            name: UIApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(appWillTerminate),
+                                           name: UIApplication.willTerminateNotification, object: nil)
     let r = PKPushRegistry(queue: .main)
     r.delegate = self
     r.desiredPushTypes = [.voIP]
@@ -224,9 +226,25 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     }
   }
 
+  /// Swiped away with a call up: end it properly (BYE, or 486 for a call
+  /// waiting), so the other side is not left talking to nobody. The run loop
+  /// turns a moment so the requests go out before the process ends.
+  @objc private func appWillTerminate() {
+    guard !calls.isEmpty else { return }
+    for ac in calls {
+      if ac.phase == .incoming { decline(ac, code: 486) } else { hangup(ac) }
+    }
+    let deadline = Date().addingTimeInterval(0.5)
+    while Date() < deadline {
+      _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+  }
+
   private func callKitOptions() -> CallKitOptions {
     var o = CallKitOptions()
     o.localizedName = "Medut"
+    // A push that names nobody: "Incoming call" in the app's language.
+    o.unknownCallerName = config.label("incomingCall", "Incoming call")
     o.maximumCallGroups = 2
     o.ringtoneSound = ringtoneSound()
     return o
@@ -728,6 +746,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     let name = !contact.isEmpty ? contact : (shown == number ? "" : shown)
     let ac = ActiveCall(id: callId(of: call), call: call, runtime: rt, incoming: true, number: number, name: name, phase: .incoming)
     calls.append(ac)
+    showCallerName(ac)
     // A second call while talking is "call waiting": the live one stays in front.
     if focused == nil { focused = ac }
     push()
@@ -746,10 +765,17 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     guard let ac = find(e.call) else { return }
     switch e.state {
     case .ringing:
-      ac.remoteRinging = true
-      if !ac.incoming && config.ringback && focused === ac { Ringback.start() }
+      // "180 Ringing": the far end rings. "183 Session Progress" is early
+      // media: still "Calling…", no ringback over it; a 180 may follow.
+      if Numbers.farEndRinging(e.reason) {
+        ac.remoteRinging = true
+        if !ac.incoming && config.ringback && focused === ac { Ringback.start() }
+      }
     case .established:
       Ringback.stop()
+      // Answered from CallKit's own screen (Hold & Accept, End & Accept):
+      // the call on screen follows.
+      if focused !== ac, focused?.phase != .active, ac.phase == .incoming { focused = ac }
       let first = ac.answeredAt == nil
       ac.info = (try? ac.call.info()) ?? ac.info
       if first {
@@ -858,9 +884,30 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     history.insert("calls", row)
     MedutBridge.shared.toDart("historyChanged")
     if result == "missed" { notifyMissed(ac.title) }
-    if failed, let r = reason, !r.isEmpty, foreground { notice(r) }
+    if failed, let r = reason, !r.isEmpty, foreground { notice(failureText(ac, r, sipCode)) }
     push()
     pushState()
+  }
+
+  /// Why a call didn't go through: an outgoing call that rang and then timed
+  /// out was not answered; one turned away first was rejected, with its status.
+  private func failureText(_ ac: ActiveCall, _ reason: String, _ code: Int?) -> String {
+    guard !ac.incoming, ac.answeredAt == nil, let code = code else { return reason }
+    if Numbers.rangOut(ac.remoteRinging, code) { return config.label("callNoAnswer", "No answer") }
+    let phrase = Numbers.sipStatus(reason)?.phrase
+      ?? reason.replacingOccurrences(of: "^\\s*\(code)\\b\\s*", with: "", options: .regularExpression)
+    return config.label("callRejected", "Call rejected ({reason})",
+                        ["reason": "\(code) \(phrase)".trimmingCharacters(in: .whitespaces)])
+  }
+
+  /// The contact's name in CallKit's own screens, instead of the SIP display
+  /// name or the number. CallKit has an incoming call only once its INVITE
+  /// is reported, so this runs on the next turn.
+  private func showCallerName(_ ac: ActiveCall) {
+    let name = nameFor(ac.number)
+    guard !name.isEmpty else { return }
+    let call = ac.call
+    DispatchQueue.main.async { _ = MedutCallKit.shared.updateCallerName(call, name: name) }
   }
 
   private func notifyMissed(_ latest: String) {
@@ -895,7 +942,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case "dtmf":
       if let d = (args["digit"] as? String)?.first, let ac = ac { try? ac.call.sendDTMF(d) }
     case "swap": swap()
-    case "answerWaiting": if let w = calls.first(where: { $0.phase == .incoming }) { answer(w) }
+    case "answerWaiting": acceptWaiting(endCurrent: false)
+    case "acceptWaiting": acceptWaiting(endCurrent: args["endCurrent"] as? Bool ?? false)
+    case "declineWaiting": if let w = waitingCall() { decline(w, code: 486) }
     case "completeTransfer": completeTransfer()
     case "cancelTransfer": if let c = calls.first(where: { $0.transferOf != nil }) { hangup(c) }
     case "transferBlind": if let t = args["target"] as? String { transferBlind(t) }
@@ -909,11 +958,34 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   func answer(_ ac: ActiveCall) {
     guard ac.phase == .incoming else { return }
-    for other in calls where other !== ac && other.phase == .active { hold(other) }
+    for other in calls where other !== ac && other.phase == .active && !other.endedLocally { hold(other) }
     focused = ac
-    try? ac.call.answer()
+    // The microphone, if it was taken away since sign-in, is asked first.
+    MicPermission.ensure { [weak self] _ in
+      guard let self = self, self.calls.contains(where: { $0 === ac }), ac.phase == .incoming else { return }
+      try? ac.call.answer()
+      self.push()
+    }
     push()
     pushState()
+  }
+
+  // MARK: Call waiting
+
+  /// A second call ringing on top of one already up. CallKit rings it (its
+  /// call-waiting tone, its own Hold & Accept / End & Accept); the call
+  /// screen shows a card with the same choices.
+  private func waitingCall() -> ActiveCall? {
+    guard calls.contains(where: { $0.phase != .incoming }) else { return nil }
+    return calls.first { $0.phase == .incoming && $0 !== focused }
+  }
+
+  /// Answer the call waiting: the call you are on goes on hold, or with
+  /// [endCurrent] is hung up first.
+  private func acceptWaiting(endCurrent: Bool) {
+    guard let w = waitingCall() else { return }
+    if endCurrent { for other in calls where other !== w { hangup(other) } }
+    answer(w)
   }
 
   func decline(_ ac: ActiveCall, code: UInt16) {
@@ -931,7 +1003,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   private func setMute(_ ac: ActiveCall, _ on: Bool) {
-    try? ac.call.setMuted(on)
+    // A held call stays silent; it gets this mute back when it resumes.
+    if ac.phase != .held { try? ac.call.setMuted(on) }
     ac.muted = on
     push()
   }
@@ -939,6 +1012,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func hold(_ ac: ActiveCall) {
     guard ac.phase == .active else { return }
     try? ac.call.hold()
+    // Silent while held, even if the PBX refuses the hold.
+    try? ac.call.setMuted(true)
     ac.phase = .held
     push()
     pushState()
@@ -947,6 +1022,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func resume(_ ac: ActiveCall) {
     for other in calls where other !== ac && other.phase == .active { hold(other) }
     try? ac.call.resume()
+    try? ac.call.setMuted(ac.muted)
     ac.phase = .active
     focused = ac
     push()
@@ -1056,6 +1132,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
                           name: name ?? nameFor(number), phase: .outgoing)
       calls.append(ac)
       focused = ac
+      showCallerName(ac)
       push()
       pushState()
       CallScreenPresenter.present()
@@ -1237,17 +1314,26 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     let link = f.linkNow
     var level = tick?.level ?? 0
     if link != "ok" { level = 1 }
+    let w = waitingCall()
+    // Call waiting: who is calling, and Decline / End & answer / Hold & answer.
+    var waiting: [String: Any]?
+    if let w = w {
+      waiting = ["name": w.name, "number": w.number, "title": w.title,
+                 "text": l.label("callWaiting", "Call waiting"),
+                 "decline": l.label("decline", "Decline"),
+                 "endAnswer": l.label("endAndAnswer", "End & answer"),
+                 "holdAnswer": l.label("holdAndAnswer", "Hold & answer")]
+    }
+    // The other call, on hold (with how long it has been on), or the transfer to complete.
     var second: [String: Any]?
-    if let o = other {
-      if o.phase == .incoming {
-        second = ["name": o.title, "text": "↙ \(o.title)",
-                  "label": l.label("answer", "Answer"), "action": "answerWaiting"]
-      } else if f.transferOf === o {
+    if let o = other, o !== w, o.phase != .incoming {
+      let startedAt = o.answeredAt.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0
+      if f.transferOf === o {
         second = ["name": o.title, "text": "\(o.title) · \(l.label("onHold", "On hold"))",
-                  "label": l.label("complete", "Complete"), "action": "completeTransfer"]
+                  "label": l.label("complete", "Complete"), "action": "completeTransfer", "startedAt": startedAt]
       } else {
         second = ["name": o.title, "text": "\(o.title) · \(l.label("onHold", "On hold"))",
-                  "label": l.label("swap", "Swap"), "action": "swap"]
+                  "label": l.label("swap", "Swap"), "action": "swap", "startedAt": startedAt]
       }
     }
     var transfer: [String: Any]?
@@ -1324,6 +1410,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     d["quality"] = level >= 3 ? "good" : level == 2 ? "fair" : level == 1 ? "poor" : ""
     d["details"] = details
     d["second"] = second
+    d["waiting"] = waiting
+    // Hold and Transfer wait for the far end to answer.
+    d["answered"] = f.answeredAt != nil
     return d
   }
 

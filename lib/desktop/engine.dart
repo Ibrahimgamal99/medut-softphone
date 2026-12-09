@@ -9,6 +9,7 @@ import '../core/accounts.dart';
 import '../core/db.dart';
 import '../sip/native_bridge.dart';
 import '../sip/quality.dart';
+import '../sip/sip_status.dart';
 import '../sip/sip_service.dart' show SipService;
 import 'account_repo.dart';
 import 'engine_config.dart';
@@ -786,14 +787,19 @@ class DesktopEngine {
     });
   }
 
-  /// The ringtone and the pop-up while any call rings; the ringback while the
-  /// call in front is ringing at the far end. A ringing call over a live one
-  /// (call waiting) rings too: a computer's speaker is not at the ear.
+  /// The ringtone and the pop-up while a call rings; the ringback while the
+  /// call in front is ringing at the far end. A call ringing over a live one
+  /// (call waiting) beeps in the call's own output instead: a headset may be
+  /// on, and the call is still going.
   void _syncRinging() {
     final ringing = calls.any((c) => c.phase == Phase.incoming);
+    final waiting = _waitingCall() != null;
     final f = focused;
     final back = !ringing && f != null && !f.incoming && f.phase == Phase.outgoing && f.remoteRinging && config.ringback;
-    if (ringing) {
+    if (waiting) {
+      if (_sound != 'wait') unawaited(DesktopRinger.waitingTone(device: config.speakerDevice));
+      _sound = 'wait';
+    } else if (ringing) {
       if (_sound != 'ring') unawaited(DesktopRinger.ring(config.ringtone, device: config.ringDevice));
       _sound = 'ring';
     } else if (back) {
@@ -816,9 +822,13 @@ class DesktopEngine {
     final ac = _find(e.call);
     if (ac == null) return;
     switch (e.state) {
+      // "180 Ringing": the far end rings. "183 Session Progress" is early
+      // media: still "Calling…", no ringback over it; a 180 may follow.
       case sdk.CallState.ringing:
-        ac.remoteRinging = true;
+        if (farEndRinging(e.reason)) ac.remoteRinging = true;
       case sdk.CallState.established:
+        // Answered from somewhere else: the call on screen follows.
+        if (focused != ac && focused?.phase != Phase.active && ac.phase == Phase.incoming) focused = ac;
         final first = ac.answeredAt == null;
         ac.info = await _orElse(() => ac.call.info(), null) ?? ac.info;
         if (first) ac.answeredAt = DateTime.now();
@@ -930,9 +940,36 @@ class DesktopEngine {
     ));
     NativeBridge.instance.deliver('historyChanged');
     if (result == CallResult.missed) await _notifyMissed(ac.title);
-    if (failed && (reason ?? '').isNotEmpty) _notice(reason!);
+    if (failed && (reason ?? '').isNotEmpty) _notice(_failureText(ac, reason!, sipCode));
     _push();
     pushState();
+  }
+
+  /// Why a call didn't go through: an outgoing call that rang and then timed
+  /// out was not answered; one turned away first was rejected, with its status.
+  String _failureText(ActiveCall ac, String reason, int? code) {
+    if (ac.incoming || ac.answeredAt != null || code == null) return reason;
+    if (rangOut(ac.remoteRinging, code)) return config.label('callNoAnswer', 'No answer');
+    final phrase = sipStatus(reason)?.$2 ?? reason.replaceFirst(RegExp('^\\s*$code\\b\\s*'), '');
+    return config.label('callRejected', 'Call rejected ({reason})', {'reason': '$code $phrase'.trim()});
+  }
+
+  /// A second call ringing on top of one already up.
+  ActiveCall? _waitingCall() => calls.every((c) => c.phase == Phase.incoming)
+      ? null
+      : calls.where((c) => c.phase == Phase.incoming && c != focused).firstOrNull;
+
+  /// Answer the call waiting: the call you are on goes on hold (Swap brings
+  /// it back), or with [endCurrent] is hung up first.
+  Future<void> _acceptWaiting(bool endCurrent) async {
+    final w = _waitingCall();
+    if (w == null) return;
+    if (endCurrent) {
+      for (final other in calls.toList()) {
+        if (other != w) await hangup(other);
+      }
+    }
+    await answer(w);
   }
 
   Future<void> _notifyMissed(String latest) async {
@@ -975,8 +1012,12 @@ class DesktopEngine {
         final other = calls.where((c) => c != focused && c.phase != Phase.incoming).firstOrNull;
         if (other != null) await _resume(other);
       case 'answerWaiting':
-        final w = calls.where((c) => c.phase == Phase.incoming).firstOrNull;
-        if (w != null) await answer(w);
+        await _acceptWaiting(false);
+      case 'acceptWaiting':
+        await _acceptWaiting(args['endCurrent'] == true);
+      case 'declineWaiting':
+        final w = _waitingCall();
+        if (w != null) await decline(w, 486);
       case 'completeTransfer':
         await _completeTransfer();
       case 'cancelTransfer':
@@ -1004,7 +1045,7 @@ class DesktopEngine {
   Future<void> answer(ActiveCall ac) async {
     if (ac.phase != Phase.incoming) return;
     for (final other in calls.toList()) {
-      if (other != ac && other.phase == Phase.active) await _hold(other);
+      if (other != ac && other.phase == Phase.active && !other.endedLocally) await _hold(other);
     }
     focused = ac;
     ac.autoAnswer?.cancel();
@@ -1035,7 +1076,8 @@ class DesktopEngine {
   }
 
   Future<void> _setMute(ActiveCall ac, bool on) async {
-    await _quiet(() => ac.call.mute(on: on));
+    // A held call stays silent; it gets this mute back when it resumes.
+    if (ac.phase != Phase.held) await _quiet(() => ac.call.mute(on: on));
     ac.muted = on;
     _push();
   }
@@ -1043,6 +1085,8 @@ class DesktopEngine {
   Future<void> _hold(ActiveCall ac) async {
     if (ac.phase != Phase.active) return;
     await _quiet(() => ac.call.hold());
+    // Silent while held, even if the PBX refuses the hold.
+    await _quiet(() => ac.call.mute(on: true));
     ac.phase = Phase.held;
     _push();
     pushState();
@@ -1053,6 +1097,7 @@ class DesktopEngine {
       if (other != ac && other.phase == Phase.active) await _hold(other);
     }
     await _quiet(() => ac.call.resume());
+    await _quiet(() => ac.call.mute(on: ac.muted));
     ac.phase = Phase.active;
     focused = ac;
     _push();
@@ -1275,23 +1320,29 @@ class DesktopEngine {
     var level = tick?.level ?? 0;
     if (link != 'ok') level = 1;
     final l = config;
-    final second = other == null
+    final w = _waitingCall();
+    // Call waiting: who is calling, and Decline / End & answer / Hold & answer.
+    final waiting = w == null
         ? null
-        : other.phase == Phase.incoming
-            ? {'name': other.title, 'text': '↙ ${other.title}', 'label': l.label('answer', 'Answer'), 'action': 'answerWaiting'}
-            : f.transferOf == other
-                ? {
-                    'name': other.title,
-                    'text': '${other.title} · ${l.label('onHold', 'On hold')}',
-                    'label': l.label('complete', 'Complete'),
-                    'action': 'completeTransfer',
-                  }
-                : {
-                    'name': other.title,
-                    'text': '${other.title} · ${l.label('onHold', 'On hold')}',
-                    'label': l.label('swap', 'Swap'),
-                    'action': 'swap',
-                  };
+        : {
+            'name': w.name,
+            'number': w.number,
+            'title': w.title,
+            'text': l.label('callWaiting', 'Call waiting'),
+            'decline': l.label('decline', 'Decline'),
+            'endAnswer': l.label('endAndAnswer', 'End & answer'),
+            'holdAnswer': l.label('holdAndAnswer', 'Hold & answer'),
+          };
+    // The other call, on hold (with how long it has been on), or the transfer to complete.
+    final second = other == null || other == w || other.phase == Phase.incoming
+        ? null
+        : {
+            'name': other.title,
+            'text': '${other.title} · ${l.label('onHold', 'On hold')}',
+            'label': f.transferOf == other ? l.label('complete', 'Complete') : l.label('swap', 'Swap'),
+            'action': f.transferOf == other ? 'completeTransfer' : 'swap',
+            'startedAt': other.answeredAt?.millisecondsSinceEpoch ?? 0,
+          };
     // A warm transfer under way: who is being consulted and whether they answered.
     final consult = calls.where((c) => c.transferOf != null && calls.contains(c.transferOf)).firstOrNull;
     final transfer = consult == null
@@ -1362,6 +1413,9 @@ class DesktopEngine {
               [l.label('connection', 'Connection'), '${cfg.transport.toUpperCase()} · ${cfg.domain}'],
             ],
       'second': second,
+      'waiting': waiting,
+      // Hold and Transfer wait for the far end to answer.
+      'answered': f.answeredAt != null,
       'calls': calls.length,
     };
   }

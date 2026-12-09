@@ -253,7 +253,9 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
 
   Future<void> _ringNotification() async {
     final s = _engine.snapshotNotifier.value;
-    final title = '${s['name']}'.isNotEmpty ? '${s['name']}' : '${s['number']}';
+    // A call waiting rings over the call in front: the notification is for it.
+    final w = s['waiting'] is Map ? s['waiting'] as Map : null;
+    final title = w != null ? '${w['title']}' : '${s['name']}'.isNotEmpty ? '${s['name']}' : '${s['number']}';
     await _notes?.show(
       id: _ringId,
       title: title,
@@ -287,9 +289,11 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   Future<void> _onNotification(String? action, String? payload) async {
     switch (action) {
       case 'answer':
-        await _engine.action('answer');
+        final waiting = _engine.snapshotNotifier.value['waiting'] != null;
+        await _engine.action(waiting ? 'acceptWaiting' : 'answer');
       case 'decline':
-        await _engine.action('decline');
+        final waiting = _engine.snapshotNotifier.value['waiting'] != null;
+        await _engine.action(waiting ? 'declineWaiting' : 'decline');
       default:
         await showWindow();
         if (payload != null && payload != 'ring') NativeBridge.instance.deliver('openRoute', {'route': payload});

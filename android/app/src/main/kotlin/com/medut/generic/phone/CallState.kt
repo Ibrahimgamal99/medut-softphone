@@ -58,6 +58,13 @@ class CallSnapshot(val raw: Map<String, Any?>) {
     @Suppress("UNCHECKED_CAST")
     val second: Map<String, Any?>? get() = raw["second"] as? Map<String, Any?>
 
+    /** A call waiting: title, text and the labels of its three choices. */
+    @Suppress("UNCHECKED_CAST")
+    val waiting: Map<String, Any?>? get() = raw["waiting"] as? Map<String, Any?>
+
+    /** The far end answered: Hold and Transfer are offered. */
+    val answered: Boolean get() = raw["answered"] != false
+
     /** A warm transfer under way: phase (calling | talking), status, hint, join, back. */
     @Suppress("UNCHECKED_CAST")
     val transfer: Map<String, Any?>? get() = raw["transfer"] as? Map<String, Any?>

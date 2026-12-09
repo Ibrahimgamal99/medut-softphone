@@ -97,6 +97,9 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
   String _typed = '';
   final _transferTo = TextEditingController();
 
+  /// The call waiting last shown, to clear the screen for it once.
+  String _waitingShown = '';
+
   @override
   void initState() {
     super.initState();
@@ -141,6 +144,17 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
+    }
+    // A call waiting: Enter holds this call and answers it, Escape declines it.
+    if (s.map('waiting') != null && _sheet == null && !_keypad) {
+      if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+        _act('acceptWaiting', {'endCurrent': false});
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.escape) {
+        _act('declineWaiting');
+        return KeyEventResult.handled;
+      }
     }
     if (k == LogicalKeyboardKey.escape) {
       if (_sheet != null) {
@@ -189,8 +203,20 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           _sheet = null;
           _keypad = false;
         }
+        // A call waiting is never left unseen under a sheet or the keypad.
+        final waiting = s.map('waiting');
+        final waitingKey = waiting == null ? '' : '${waiting['number']}|${waiting['title']}';
+        if (waitingKey != _waitingShown) {
+          _waitingShown = waitingKey;
+          if (waiting != null) {
+            _sheet = null;
+            _keypad = false;
+          }
+        }
         if (_sheet == 'quality' && s.details.isEmpty) _sheet = null;
-        final body = widget.compact && s.phase == 'incoming'
+        final body = widget.compact && waiting != null
+            ? _waitingRingCard(ink, waiting)
+            : widget.compact && s.phase == 'incoming'
             ? _ringCard(ink, s)
             : s.phase == 'incoming'
                 ? _incoming(ink, s)
@@ -251,6 +277,93 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
     );
   }
 
+  /// The small card for a call waiting while the app is behind other windows.
+  Widget _waitingRingCard(_Ink ink, Map<String, Object?> w) {
+    final title = '${w['title'] ?? ''}';
+    final (bg, fg) = ink.avatar(title);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Row(children: [
+          _disc(title, bg, fg, 52),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('↙  ${w['text'] ?? _l('callWaiting', 'Call waiting')}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: ink.good)),
+              const SizedBox(height: 2),
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            ]),
+          ),
+        ]),
+        const Spacer(),
+        _waitingChoices(ink, w, height: 44),
+      ]),
+    );
+  }
+
+  /// Decline / End & answer / Hold & answer: side by side while every label
+  /// fits its third, one under the other (Hold & answer first) once one wouldn't.
+  Widget _waitingChoices(_Ink ink, Map<String, Object?> w, {double height = 44}) {
+    final choices = [
+      ('${w['decline'] ?? _l('decline', 'Decline')}', ink.end, Colors.white, () => _act('declineWaiting')),
+      ('${w['endAnswer'] ?? _l('endAndAnswer', 'End & answer')}', ink.fill, ink.text,
+          () => _act('acceptWaiting', {'endCurrent': true})),
+      ('${w['holdAnswer'] ?? _l('holdAndAnswer', 'Hold & answer')}', ink.good, ink.onGood,
+          () => _act('acceptWaiting', {'endCurrent': false})),
+    ];
+    Widget button((String, Color, Color, VoidCallback) c) => Material(
+          color: c.$2,
+          borderRadius: BorderRadius.circular(height / 2),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(height / 2),
+            onTap: c.$4,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: height),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Center(
+                  child: Text(c.$1, textAlign: TextAlign.center, style: TextStyle(color: c.$3, fontSize: 14, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          ),
+        );
+    return LayoutBuilder(builder: (context, box) {
+      const gap = 8.0;
+      final share = (box.maxWidth - gap * 2) / 3 - 20;
+      final scale = MediaQuery.textScalerOf(context);
+      final fits = choices.every((c) {
+        final tp = TextPainter(
+          text: TextSpan(text: c.$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          textDirection: Directionality.of(context),
+          textScaler: scale,
+          maxLines: 1,
+        )..layout();
+        final w = tp.width;
+        tp.dispose();
+        return w <= share;
+      });
+      if (fits) {
+        return Row(children: [
+          for (var i = 0; i < choices.length; i++) ...[
+            if (i > 0) const SizedBox(width: gap),
+            Expanded(child: button(choices[i])),
+          ],
+        ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        button(choices[2]),
+        const SizedBox(height: gap),
+        Row(children: [
+          Expanded(child: button(choices[0])),
+          const SizedBox(width: gap),
+          Expanded(child: button(choices[1])),
+        ]),
+      ]);
+    });
+  }
+
   Widget _incoming(_Ink ink, _Snap s) {
     final (bg, fg) = ink.avatar(s.title);
     final account = s.s('account');
@@ -300,7 +413,12 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                 : '';
     final second = s.map('second');
     final xfer = s.map('transfer');
+    final waiting = s.map('waiting');
     final canRecord = s.b('canRecord');
+    // Hold and Transfer wait, greyed, for the far end to answer.
+    final answered = s.m['answered'] as bool? ?? true;
+    Widget gated(Widget child) => Opacity(opacity: answered ? 1 : 0.4, child: IgnorePointer(ignoring: !answered, child: child));
+    final heldFor = second == null ? 0 : (second['startedAt'] as num?)?.toInt() ?? 0;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
@@ -325,15 +443,33 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                 decoration: BoxDecoration(color: ink.pill, borderRadius: BorderRadius.circular(20)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(
-                    child: Text('${second['text'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    // How long the other call has been on: "Sara · On hold · 01:23".
+                    child: Text(heldFor > 0 ? '${second['text'] ?? ''} · ${_clock(heldFor)}' : '${second['text'] ?? ''}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
                   ),
                   const SizedBox(width: 8),
                   _chip(ink, '${second['label'] ?? _l('swap', 'Swap')}', () => _act('${second['action'] ?? 'swap'}')),
                 ]),
               ),
+            if (waiting != null)
+              Container(
+                margin: const EdgeInsets.only(top: 10),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                decoration: BoxDecoration(color: ink.pill, borderRadius: BorderRadius.circular(22)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('${waiting['title'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text('↙ ${waiting['text'] ?? _l('callWaiting', 'Call waiting')}',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ink.good)),
+                  const SizedBox(height: 12),
+                  _waitingChoices(ink, waiting),
+                ]),
+              ),
             const Spacer(),
-            _rings(ink, s.title, bg, fg, 148),
+            // The avatar steps aside for the call waiting, so the controls stay on screen.
+            if (waiting == null) _rings(ink, s.title, bg, fg, 148),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
               child: Text(s.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
@@ -387,17 +523,18 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
                       : _dockCell(ink, Icons.dialpad, _l('keypad', 'Keypad'), false, _openKeypad),
                 ),
                 Expanded(
-                  child: _dockCell(ink, Icons.pause, held ? _l('resume', 'Resume') : _l('hold', 'Hold'), held,
-                      () => _act(held ? 'unhold' : 'hold')),
+                  child: gated(_dockCell(ink, Icons.pause, held ? _l('resume', 'Resume') : _l('hold', 'Hold'), held,
+                      () => _act(held ? 'unhold' : 'hold'))),
                 ),
               ]),
             ),
             const SizedBox(height: 18),
             Row(children: [
-              Expanded(child: _roundCell(ink, Icons.phone_forwarded, _l('transfer', 'Transfer'), 46, ink.fill, ink.text, () {
+              Expanded(
+                  child: gated(_roundCell(ink, Icons.phone_forwarded, _l('transfer', 'Transfer'), 46, ink.fill, ink.text, () {
                 _transferTo.clear();
                 _openSheet('transfer');
-              })),
+              }))),
               Semantics(
                 button: true,
                 label: 'Hang up',
@@ -663,7 +800,31 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
         );
 
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(_l('transferWho', 'Transfer {a}').replaceAll('{a}', s.title), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+      Row(children: [
+        Expanded(
+          child: Text(_l('transferWho', 'Transfer {a}').replaceAll('{a}', s.title),
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+        ),
+        const SizedBox(width: 8),
+        // The dock is under the sheet: Mute comes along.
+        Material(
+          color: s.b('muted') ? ink.text : ink.fill,
+          borderRadius: BorderRadius.circular(17),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(17),
+            onTap: () => _act('toggleMute'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(s.b('muted') ? Icons.mic_off : Icons.mic, size: 16, color: s.b('muted') ? ink.ground : ink.text),
+                const SizedBox(width: 6),
+                Text(s.b('muted') ? _l('unmute', 'Unmute') : _l('mute', 'Mute'),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: s.b('muted') ? ink.ground : ink.text)),
+              ]),
+            ),
+          ),
+        ),
+      ]),
       const SizedBox(height: 12),
       TextField(
         controller: _transferTo,

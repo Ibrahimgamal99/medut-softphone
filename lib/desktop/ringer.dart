@@ -36,6 +36,11 @@ class DesktopRinger {
   static Future<void> ringback({String device = ''}) async =>
       _loop(await _ringbackFile(), device: device, gap: Duration.zero);
 
+  /// A second call waiting during a call: two short beeps every 3 s, in the
+  /// call's own output (a headset, say) rather than the ringtone.
+  static Future<void> waitingTone({String device = ''}) async =>
+      _loop(await _waitingFile(), device: device, gap: Duration.zero);
+
   static Future<void> stop() async {
     _gen++;
     _looping = false;
@@ -121,8 +126,23 @@ class DesktopRinger {
     return _ringbackPath = f.path;
   }
 
-  /// 16-bit mono PCM at 22.05 kHz: [on] seconds of a sine, then silence to [total].
-  static Uint8List _tone({required double hz, required double on, required double total}) {
+  static String? _waitingPath;
+
+  static Future<String> _waitingFile() async {
+    final known = _waitingPath;
+    if (known != null) return known;
+    final f = File('${(await getApplicationSupportDirectory()).path}/tones/waiting.wav');
+    if (!await f.exists()) {
+      await f.parent.create(recursive: true);
+      await f.writeAsBytes(_tone(hz: 440, beeps: const [(0.0, 0.2), (0.4, 0.6)], total: 3.0, level: 6400), flush: true);
+    }
+    return _waitingPath = f.path;
+  }
+
+  /// 16-bit mono PCM at 22.05 kHz: a sine during each of [beeps] (start, end
+  /// in seconds), or for the first [on] seconds, then silence to [total].
+  static Uint8List _tone(
+      {required double hz, double on = 0, List<(double, double)>? beeps, required double total, int level = 9600}) {
     const rate = 22050;
     final frames = (rate * total).round();
     final data = ByteData(44 + frames * 2);
@@ -145,12 +165,14 @@ class DesktopRinger {
     data.setUint16(34, 16, Endian.little);
     tag(36, 'data');
     data.setUint32(40, frames * 2, Endian.little);
-    final onFrames = (rate * on).round();
     const fade = 220; // 10 ms in and out, so it does not click
-    for (var i = 0; i < onFrames; i++) {
-      final env = math.min(1.0, math.min(i, onFrames - i) / fade);
-      final v = (9600 * env * math.sin(2 * math.pi * hz * i / rate)).round();
-      data.setInt16(44 + i * 2, v, Endian.little);
+    for (final (from, to) in beeps ?? [(0.0, on)]) {
+      final a = (rate * from).round(), b = math.min(frames, (rate * to).round());
+      for (var i = a; i < b; i++) {
+        final env = math.min(1.0, math.min(i - a, b - i) / fade);
+        final v = (level * env * math.sin(2 * math.pi * hz * i / rate)).round();
+        data.setInt16(44 + i * 2, v, Endian.little);
+      }
     }
     return data.buffer.asUint8List();
   }

@@ -29,6 +29,8 @@ import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.medut.generic.phone.CallSnapshot
 import com.medut.generic.phone.CallState
 import com.medut.generic.phone.MainActivity
@@ -116,6 +118,22 @@ class CallActivity : Activity() {
     private lateinit var secondPill: LinearLayout
     private lateinit var secondText: TextView
     private lateinit var secondSwap: TextView
+    /** The held call's text and answer time: its timer runs in the pill. */
+    private var secondBase = ""
+    private var secondStartedAt = 0L
+
+    // Call waiting: who is calling, then Decline / End & answer / Hold & answer.
+    private lateinit var waitingCard: LinearLayout
+    private lateinit var waitingTitle: TextView
+    private lateinit var waitingText: TextView
+    private lateinit var waitingDecline: TextView
+    private lateinit var waitingEnd: TextView
+    private lateinit var waitingHold: TextView
+    /** The waiting call last shown, to clear the screen for it once. */
+    private var waitingShown = ""
+    private lateinit var transferCell: View
+    private lateinit var transferMute: TextView
+    private var backCallback: Any? = null
 
     // A warm transfer under way: who is being consulted, Back to caller / Join & drop.
     private lateinit var xferBar: LinearLayout
@@ -191,6 +209,13 @@ class CallActivity : Activity() {
         isShowing = true
         CallState.addListener(listener)
         handleAnswerExtra(intent)
+        // Android 13+: Back as an OnBackInvokedCallback (onBackPressed is never
+        // called on Android 16 for an app that targets it).
+        if (Build.VERSION.SDK_INT >= 33) {
+            val cb = OnBackInvokedCallback { handleBack() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            backCallback = cb
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -200,22 +225,31 @@ class CallActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
+        PhoneEngine.onCallScreenShown()
         ui.post(ticker)
     }
 
     override fun onPause() {
         ui.removeCallbacks(ticker)
+        isForeground = false
+        PhoneEngine.onCallScreenShown()
         super.onPause()
     }
 
     override fun onDestroy() {
         CallState.removeListener(listener)
         isShowing = false
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backCallback as? OnBackInvokedCallback)?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+        }
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    override fun onBackPressed() = handleBack()
+
+    private fun handleBack() {
         // Back closes a sheet or the keypad first, then leaves the call running
         // and shows the app, like the system dialer.
         when {
@@ -226,12 +260,41 @@ class CallActivity : Activity() {
     }
 
     private fun handleAnswerExtra(intent: Intent?) {
+        // Hold & answer on the call-waiting card.
+        if (intent?.getBooleanExtra(EXTRA_ACCEPT_WAITING, false) == true) {
+            intent.removeExtra(EXTRA_ACCEPT_WAITING)
+            answerWithMic { PhoneEngine.action("acceptWaiting", mapOf("endCurrent" to false)) }
+        }
         if (intent?.getBooleanExtra(EXTRA_ANSWER, false) == true) {
             intent.removeExtra(EXTRA_ANSWER)
             Ringer.stop()
             CallNotifications.cancelIncoming(this)
-            PhoneEngine.action("answer")
+            answerWithMic { PhoneEngine.action("answer") }
         }
+    }
+
+    /** What waits for the microphone prompt; it runs whatever the answer. */
+    private var afterMic: (() -> Unit)? = null
+
+    /**
+     * Answer with the microphone allowed: if it was taken away since sign-in,
+     * ask first. A refusal still answers (the call is up, only silent).
+     */
+    private fun answerWithMic(answer: () -> Unit) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            answer()
+            return
+        }
+        afterMic = answer
+        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_MIC)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MIC) return
+        val next = afterMic
+        afterMic = null
+        next?.invoke()
     }
 
     @Suppress("DEPRECATION")
@@ -335,12 +398,42 @@ class CallActivity : Activity() {
         if (second != null) {
             secondPill.visibility = View.VISIBLE
             val sName = second["name"] as? String ?: ""
-            secondText.text = second["text"] as? String ?: (sName + " · " + s.label("onHold", "On hold"))
+            secondBase = second["text"] as? String ?: (sName + " · " + s.label("onHold", "On hold"))
+            secondStartedAt = (second["startedAt"] as? Number)?.toLong() ?: 0L
+            secondText.text = if (secondStartedAt > 0) "$secondBase · ${clock(secondStartedAt)}" else secondBase
             secondSwap.text = second["label"] as? String ?: s.label("swap", "Swap")
             secondAction = second["action"] as? String ?: "swap"
         } else {
             secondPill.visibility = View.GONE
+            secondStartedAt = 0L
         }
+
+        val waiting = s.waiting
+        if (waiting != null) {
+            val title = waiting["title"] as? String ?: ""
+            waitingTitle.text = title
+            waitingText.text = "${CallNotifications.INCOMING} " + (waiting["text"] as? String ?: s.label("callWaiting", "Call waiting"))
+            waitingDecline.text = waiting["decline"] as? String ?: s.label("decline", "Decline")
+            waitingEnd.text = waiting["endAnswer"] as? String ?: s.label("endAndAnswer", "End & answer")
+            waitingHold.text = waiting["holdAnswer"] as? String ?: s.label("holdAndAnswer", "Hold & answer")
+            // A ringing call is never left unseen under a sheet or the keypad.
+            val key = "${s.callId}|$title"
+            if (key != waitingShown) {
+                waitingShown = key
+                if (sheet != null || keypadOpen) {
+                    hideKeyboard()
+                    sheet = null
+                    keypadOpen = false
+                    call.visibility = View.VISIBLE
+                    keypad.visibility = View.GONE
+                }
+            }
+        } else {
+            waitingShown = ""
+        }
+        waitingCard.visibility = vis(waiting != null)
+        // The avatar steps aside for the card, so the controls stay on screen.
+        avatar.visibility = vis(waiting == null)
 
         val xfer = s.transfer
         if (xfer != null) {
@@ -376,6 +469,15 @@ class CallActivity : Activity() {
             setDock("third", R.drawable.ic_dialpad, s.label("keypad", "Keypad"), false)
         }
         setDock("hold", R.drawable.ic_pause, if (s.held) s.label("resume", "Resume") else s.label("hold", "Hold"), s.held)
+        // Hold and Transfer wait, greyed, for the far end to answer.
+        dock["hold"]?.let { (img, label) ->
+            img.isEnabled = s.answered
+            img.alpha = if (s.answered) 1f else 0.4f
+            label.alpha = img.alpha
+        }
+        transferCell.isEnabled = s.answered
+        transferCell.alpha = if (s.answered) 1f else 0.4f
+        (transferCell as ViewGroup).getChildAt(0).isEnabled = s.answered
         transfer.text = s.label("transfer", "Transfer")
         more.text = s.label("more", "More")
         keypadHide.text = s.label("hide", "Hide")
@@ -423,15 +525,21 @@ class CallActivity : Activity() {
 
     private fun updateTimer() {
         if (!::timer.isInitialized) return
+        // How long the other call has been on: "Sara · On hold · 01:23".
+        secondText.text = if (secondStartedAt > 0) "$secondBase · ${clock(secondStartedAt)}" else secondBase
         val start = snap.startedAt
         if (start <= 0) {
             timer.visibility = View.GONE
             return
         }
         timer.visibility = View.VISIBLE
-        val sec = ((System.currentTimeMillis() - start) / 1000).coerceAtLeast(0)
-        timer.text = if (sec >= 3600) String.format("%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
-        else String.format("%02d:%02d", sec / 60, sec % 60)
+        timer.text = clock(start)
+    }
+
+    private fun clock(since: Long): String {
+        val sec = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
+        return if (sec >= 3600) String.format(java.util.Locale.US, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+        else String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60)
     }
 
     // ── Actions ──────────────────────────────────────────────────────────────
@@ -673,7 +781,7 @@ class CallActivity : Activity() {
         val answer = cell(icon(R.drawable.ic_call, 72, oval(ink.good), ink.onGood, "Answer") {
             Ringer.stop()
             CallNotifications.cancelIncoming(this)
-            PhoneEngine.action("answer")
+            answerWithMic { PhoneEngine.action("answer") }
         }, 13f, 600)
         inDecline = decline.second
         inAnswer = answer.second
@@ -723,6 +831,34 @@ class CallActivity : Activity() {
             layoutParams = wrap().apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4) }
             addView(secondText)
             addView(secondSwap)
+        }
+
+        waitingTitle = text(17f, 800).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        waitingText = text(12.5f, 600, ink.good).apply { setPadding(0, dp(2), 0, dp(12)) }
+        fun choice(fill: Int, fg: Int, onClick: () -> Unit) = text(14f, 700, fg).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = pill(fill, 24f)
+            setOnClickListener { onClick() }
+        }
+        waitingDecline = choice(ink.end, Color.WHITE) { PhoneEngine.action("declineWaiting") }
+        waitingEnd = choice(ink.fill, ink.text) { PhoneEngine.action("acceptWaiting", mapOf("endCurrent" to true)) }
+        waitingHold = choice(ink.good, ink.onGood) { PhoneEngine.action("acceptWaiting", mapOf("endCurrent" to false)) }
+        waitingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            background = pill(ink.pill, 22f)
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(dp(20), dp(10), dp(20), 0) }
+            addView(waitingTitle)
+            addView(waitingText)
+            addView(ChoiceRow(this@CallActivity, dp(8)).apply {
+                layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                addView(waitingDecline)
+                addView(waitingEnd)
+                addView(waitingHold)
+            })
+            visibility = View.GONE
         }
 
         xferStatus = text(14.5f, 700)
@@ -812,8 +948,9 @@ class CallActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) }
         }
-        val t = cell(icon(R.drawable.ic_transfer, 46, oval(ink.fill), ink.text, "Transfer") { openTransfer() }, 11.5f)
+        val t = cell(icon(R.drawable.ic_transfer, 46, oval(ink.fill), ink.text, "Transfer") { if (snap.answered) openTransfer() }, 11.5f)
         transfer = t.second
+        transferCell = t.first
         val hang = icon(R.drawable.ic_call_end, 0, pill(ink.end, 29f), Color.WHITE, "Hang up") { PhoneEngine.action("hangup") }.apply {
             layoutParams = lp(dp(88), dp(60))
         }
@@ -825,6 +962,7 @@ class CallActivity : Activity() {
 
         call.addView(header)
         call.addView(secondPill)
+        call.addView(waitingCard)
         call.addView(spacer())
         call.addView(avatar)
         call.addView(name)
@@ -1037,7 +1175,21 @@ class CallActivity : Activity() {
         }
         blindOption = option(R.drawable.ic_transfer) { transferTo(warm = false) }
         warmOption = option(R.drawable.ic_add) { transferTo(warm = true) }
-        transferSheet.addView(transferTitle)
+        // The dock is under the sheet: Mute comes along.
+        transferMute = text(13f, 700).apply {
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = pill(ink.fill, 18f)
+            layoutParams = wrap().apply { marginStart = dp(8) }
+            setOnClickListener { PhoneEngine.action("toggleMute") }
+        }
+        transferTitle.layoutParams = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        transferSheet.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            addView(transferTitle)
+            addView(transferMute)
+        })
         transferSheet.addView(transferInput)
         transferSheet.addView(listScroll)
         transferSheet.addView(blindOption)
@@ -1047,6 +1199,9 @@ class CallActivity : Activity() {
     /** Title, the matching Team list with presence, and the two ways to transfer. */
     private fun renderTransfer(s: CallSnapshot) {
         transferTitle.text = s.label("transferWho", "Transfer {a}").replace("{a}", s.title)
+        transferMute.text = if (s.muted) s.label("unmute", "Unmute") else s.label("mute", "Mute")
+        transferMute.background = pill(if (s.muted) ink.text else ink.fill, 18f)
+        transferMute.setTextColor(if (s.muted) ink.ground else ink.text)
         transferInput.hint = s.label("transferTo", "Transfer to (extension or number)")
         val typed = transferInput.text.toString().trim()
         val q = typed.lowercase()
@@ -1174,9 +1329,14 @@ class CallActivity : Activity() {
 
     companion object {
         const val EXTRA_ANSWER = "medut_answer"
+        const val EXTRA_ACCEPT_WAITING = "medut_accept_waiting"
+        private const val REQ_MIC = 41
 
         @Volatile
         var isShowing = false
+
+        /** The call screen is resumed: a call waiting needs no heads-up card then. */
+        var isForeground = false
             private set
 
         fun intent(context: Context): Intent =
@@ -1186,5 +1346,38 @@ class CallActivity : Activity() {
         fun open(context: Context) {
             context.startActivity(intent(context))
         }
+    }
+}
+
+/**
+ * Choices side by side, sharing the width, while every label fits on one
+ * line; one under the other as soon as one wouldn't (large text, a long
+ * translation, a narrow phone).
+ */
+class ChoiceRow(context: Context, private val gap: Int) : LinearLayout(context) {
+    private var arranged: Boolean? = null
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val avail = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        val n = childCount
+        val share = if (n == 0) avail else (avail - gap * (n - 1)) / n
+        val unbounded = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        var fits = true
+        for (i in 0 until n) {
+            val c = getChildAt(i)
+            c.measure(unbounded, unbounded)
+            if (c.measuredWidth > share) fits = false
+        }
+        if (arranged != fits) {
+            arranged = fits
+            orientation = if (fits) HORIZONTAL else VERTICAL
+            for (i in 0 until n) {
+            val c = getChildAt(i)
+            (c as? TextView)?.gravity = android.view.Gravity.CENTER
+            c.layoutParams = if (fits) LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = gap }
+            else LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = gap }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

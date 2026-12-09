@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -104,5 +105,30 @@ object Ringer {
         if (!v.hasVibrator()) return
         v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 800), 0))
         vibrator = v
+    }
+}
+
+/**
+ * A call waiting: beep-beep in the call audio, not the ringtone (the phone
+ * is at your ear and the other call is still on). Repeats on its own.
+ */
+object CallWaitingTone {
+    private var tone: ToneGenerator? = null
+
+    fun start() {
+        if (tone != null) return
+        tone = try {
+            ToneGenerator(AudioManager.STREAM_VOICE_CALL, 60).apply { startTone(ToneGenerator.TONE_SUP_CALL_WAITING) }
+        } catch (e: Exception) {
+            Log.w("MedutCallWaiting", "call-waiting tone failed: ${e.message}")
+            null
+        }
+    }
+
+    fun stop() {
+        val t = tone ?: return
+        tone = null
+        runCatching { t.stopTone() }
+        t.release()
     }
 }

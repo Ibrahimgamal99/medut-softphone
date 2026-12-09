@@ -23,6 +23,7 @@ import com.medut.generic.phone.MainActivity
 import com.medut.generic.phone.NativeBridge
 import com.medut.generic.phone.call.CallActivity
 import com.medut.generic.phone.call.CallNotifications
+import com.medut.generic.phone.call.CallWaitingTone
 import com.medut.generic.phone.service.MedutService
 import dev.medut.Account
 import dev.medut.AecMode
@@ -977,12 +978,19 @@ object PhoneEngine {
     private fun onCallState(e: MedutEvent.CallStateChanged) {
         val ac = find(e.call) ?: return
         when (e.state) {
-            dev.medut.CallState.RINGING -> {
+            // "180 Ringing": the far end rings. "183 Session Progress" is early
+            // media (a carrier's own tones or a message such as "switched off"):
+            // still "Calling…" and no ringback over it; a 180 may follow.
+            dev.medut.CallState.RINGING -> if (Numbers.farEndRinging(e.reason)) {
                 ac.remoteRinging = true
                 if (!ac.incoming && config.ringback && focused === ac) Ringback.start(app)
+            } else {
+                EngineLog.conn("early media (${e.reason}): not ringing yet")
             }
             dev.medut.CallState.ESTABLISHED -> {
                 Ringback.stop()
+                // Answered somewhere else (a car, a watch): the call on screen follows.
+                if (focused !== ac && focused?.phase != Phase.ACTIVE && ac.phase == Phase.INCOMING) focused = ac
                 val first = ac.answeredAt == 0L
                 ac.info = runCatching { ac.call.info() }.getOrNull() ?: ac.info
                 if (first) initCallRoute()
@@ -1103,9 +1111,21 @@ object PhoneEngine {
         history.addCall(row)
         NativeBridge.toDart("historyChanged")
         if (result == "missed") notifyMissed(ac.title)
-        if (failed && !reason.isNullOrEmpty() && foreground) notice(reason)
+        if (failed && !reason.isNullOrEmpty() && foreground) notice(failureText(ac, reason, sipCode))
         push()
         pushState()
+    }
+
+    /**
+     * Why a call didn't go through. An outgoing call that rang and then timed
+     * out (408 / 480 / 503) was not answered; one turned away before it was
+     * answered was rejected, with the status the far end gave.
+     */
+    private fun failureText(ac: ActiveCall, reason: String, code: Int?): String {
+        if (ac.incoming || ac.answeredAt > 0 || code == null) return reason
+        if (Numbers.rangOut(ac.remoteRinging, code)) return config.label("callNoAnswer", "No answer")
+        val phrase = Numbers.sipStatus(reason)?.second ?: reason.replace(Regex("^\\s*$code\\b\\s*"), "")
+        return config.label("callRejected", "Call rejected ({reason})", "reason" to "$code $phrase".trim())
     }
 
     private fun notifyMissed(latest: String) {
@@ -1142,7 +1162,9 @@ object PhoneEngine {
             "record" -> ac?.let(::toggleRecord)
             "dtmf" -> (args["digit"] as? String)?.firstOrNull()?.let { d -> ac?.let { runCatching { it.call.sendDtmf(d) } } }
             "swap" -> swap()
-            "answerWaiting" -> calls.firstOrNull { it.phase == Phase.INCOMING }?.let(::answer)
+            "answerWaiting" -> acceptWaiting(endCurrent = false)
+            "acceptWaiting" -> acceptWaiting(endCurrent = args["endCurrent"] == true)
+            "declineWaiting" -> waitingCall()?.let { decline(it, 486) }
             "completeTransfer" -> completeTransfer()
             "cancelTransfer" -> cancelTransfer()
             "transferBlind" -> (args["target"] as? String)?.let(::transferBlind)
@@ -1157,7 +1179,7 @@ object PhoneEngine {
 
     fun answer(ac: ActiveCall) {
         if (ac.phase != Phase.INCOMING) return
-        for (other in calls.toList()) if (other !== ac && other.phase == Phase.ACTIVE) hold(other)
+        for (other in calls.toList()) if (other !== ac && other.phase == Phase.ACTIVE && !other.endedLocally) hold(other)
         focused = ac
         val key = ac.pushKey
         if (ac.sipCall == null && key != null) {
@@ -1167,10 +1189,57 @@ object PhoneEngine {
             ac.phase = Phase.OUTGOING
         } else {
             runCatching { ac.call.answer() }.onFailure { Log.w(TAG, "answer: $it") }
+            // "Connecting…" until it is up, not the ringing screen (nor its ringtone).
+            if (ac.phase == Phase.INCOMING) {
+                ac.answerPending = true
+                ac.phase = Phase.OUTGOING
+            }
         }
         push()
         pushState()
     }
+
+    // ── Call waiting ────────────────────────────────────────────────────────
+
+    /** A second call ringing on top of one already up. */
+    private fun waitingCall(): ActiveCall? =
+        if (calls.none { it.phase != Phase.INCOMING }) null
+        else calls.firstOrNull { it.phase == Phase.INCOMING && it !== focused }
+
+    /**
+     * Answer the call waiting: the call you are on goes on hold (Swap brings
+     * it back), or with [endCurrent] it is hung up first.
+     */
+    private fun acceptWaiting(endCurrent: Boolean) {
+        val w = waitingCall() ?: return
+        EngineLog.conn("call waiting: ${if (endCurrent) "ending" else "holding"} the call and answering ${w.number}")
+        if (endCurrent) for (other in calls.toList()) if (other !== w) hangup(other)
+        answer(w)
+    }
+
+    private var waitingToneOn = false
+    private var waitingCardTitle = ""
+
+    /**
+     * The call waiting's tone, in the call audio rather than the ringtone (the
+     * phone is at your ear), and a heads-up card with Decline / Hold & answer
+     * while the call screen is not in front. Followed on every change.
+     */
+    private fun syncWaiting() {
+        val w = waitingCall()?.takeIf { it.ringShown }
+        if (w != null && !waitingToneOn) CallWaitingTone.start()
+        if (w == null && waitingToneOn) CallWaitingTone.stop()
+        waitingToneOn = w != null
+        val title = if (w == null || CallActivity.isForeground) "" else w.title
+        if (title == waitingCardTitle) return
+        waitingCardTitle = title
+        if (title.isEmpty()) CallNotifications.cancelWaiting(app)
+        else CallNotifications.showWaiting(app, title, config.label("callWaiting", "Call waiting"),
+            config.label("decline", "Decline"), config.label("holdAndAnswer", "Hold & answer"))
+    }
+
+    /** The call screen came to the front or left it: the waiting card follows. */
+    fun onCallScreenShown() = syncWaiting()
 
     fun decline(ac: ActiveCall, code: Int = 603) {
         ac.userDeclined = true
@@ -1190,14 +1259,17 @@ object PhoneEngine {
     }
 
     private fun setMute(ac: ActiveCall, on: Boolean) {
-        runCatching { ac.call.setMuted(on) }
+        // A held call stays silent; it gets this mute back when it resumes.
+        if (ac.phase != Phase.HELD) runCatching { ac.call.setMuted(on) }
         ac.muted = on
         push()
     }
 
     private fun hold(ac: ActiveCall) {
         if (ac.phase != Phase.ACTIVE) return
-        runCatching { ac.call.hold() }
+        runCatching { ac.call.hold() }.onFailure { EngineLog.conn("hold failed (${it.message}): the call stays muted") }
+        // Silent while held, even if the PBX refuses the hold.
+        runCatching { ac.call.setMuted(true) }
         ac.phase = Phase.HELD
         push()
         pushState()
@@ -1206,6 +1278,7 @@ object PhoneEngine {
     private fun resume(ac: ActiveCall) {
         for (other in calls.toList()) if (other !== ac && other.phase == Phase.ACTIVE) hold(other)
         runCatching { ac.call.resume() }
+        runCatching { ac.call.setMuted(ac.muted) }
         ac.phase = Phase.ACTIVE
         focused = ac
         push()
@@ -1504,6 +1577,7 @@ object PhoneEngine {
     // ── Snapshot for the call screen, state for Flutter ────────────────────
 
     private fun push() {
+        syncWaiting()
         CallState.update(snapshot())
         // Screen off at the ear, whichever screen is showing: a live call on
         // the earpiece. Off for speaker, headsets, ringing and idle.
@@ -1542,17 +1616,26 @@ object PhoneEngine {
         var level = tick?.level ?: 0
         if (link != "ok") level = 1
         val l = config
-        val second: Map<String, Any?>? = other?.let {
+        val w = waitingCall()
+        // Call waiting: who is calling, and Decline / End & answer / Hold & answer.
+        val waiting = w?.let {
+            mapOf("name" to it.name, "number" to it.number, "title" to it.title,
+                "text" to l.label("callWaiting", "Call waiting"),
+                "decline" to l.label("decline", "Decline"),
+                "endAnswer" to l.label("endAndAnswer", "End & answer"),
+                "holdAnswer" to l.label("holdAndAnswer", "Hold & answer"))
+        }
+        // The other call, on hold (with how long it has been on), or the transfer to complete.
+        val second: Map<String, Any?>? = other?.takeIf { it !== w && it.phase != Phase.INCOMING }?.let {
             when {
-                it.phase == Phase.INCOMING -> mapOf("name" to it.title,
-                    "text" to "${CallNotifications.INCOMING} ${it.title}",
-                    "label" to l.label("answer", "Answer"), "action" to "answerWaiting")
                 f.transferOf === it -> mapOf("name" to it.title,
                     "text" to "${it.title} · ${l.label("onHold", "On hold")}",
-                    "label" to l.label("complete", "Complete"), "action" to "completeTransfer")
+                    "label" to l.label("complete", "Complete"), "action" to "completeTransfer",
+                    "startedAt" to it.answeredAt)
                 else -> mapOf("name" to it.title,
                     "text" to "${it.title} · ${l.label("onHold", "On hold")}",
-                    "label" to l.label("swap", "Swap"), "action" to "swap")
+                    "label" to l.label("swap", "Swap"), "action" to "swap",
+                    "startedAt" to it.answeredAt)
             }
         }
         // A warm transfer under way: who is being consulted and whether they answered.
@@ -1636,6 +1719,9 @@ object PhoneEngine {
                 listOf(l.label("connection", "Connection"), "${cfg.transport.uppercase(Locale.ROOT)} · ${cfg.domain}"),
             ),
             "second" to second,
+            "waiting" to waiting,
+            // Hold and Transfer wait for the far end to answer.
+            "answered" to (f.answeredAt > 0),
         )
     }
 

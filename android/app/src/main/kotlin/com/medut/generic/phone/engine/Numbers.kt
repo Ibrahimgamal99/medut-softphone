@@ -29,6 +29,26 @@ object Numbers {
     fun referUri(uri: String): String =
         if (Regex("^sips?:", RegexOption.IGNORE_CASE).containsMatchIn(uri)) uri else "sip:$uri"
 
+    /** "<code> <phrase>" of a SIP response at the start of [reason], or null. */
+    fun sipStatus(reason: String?): Pair<Int, String>? {
+        val m = Regex("^\\s*([1-6]\\d\\d)\\b\\s*(.*)$").find(reason ?: "") ?: return null
+        return m.groupValues[1].toInt() to m.groupValues[2].trim()
+    }
+
+    /**
+     * An outgoing call's RINGING means the far end rings when it came with
+     * "180 Ringing". A "183 Session Progress" is early media only (a carrier
+     * announcement rides on one). No status at all reads as ringing.
+     */
+    fun farEndRinging(reason: String?): Boolean = sipStatus(reason)?.first?.let { it == 180 } ?: true
+
+    /**
+     * Rang, then ended with a timeout-like status: nobody picked up. A PBX
+     * whose ring time runs out sends 503 (congestion); a far end that gives
+     * up sends 408 or 480. Anything else, or one that never rang, was refused.
+     */
+    fun rangOut(rang: Boolean, code: Int): Boolean = rang && code in setOf(408, 480, 503)
+
     /** The same number however it is written: the last nine digits (people.dart). */
     fun sameNumber(a: String, b: String): Boolean {
         fun tail(n: String): String {
