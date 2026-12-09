@@ -470,6 +470,17 @@ enum Quality {
     name.lowercased() == "opus" ? "Opus" : name.uppercased()
   }
 
+  /// A network path end as WebRTC writes it (host, srflx, prflx, relay), as on the desktop.
+  static func iceLabel(_ type: ICECandidateType) -> String {
+    switch type {
+    case .host: return "host"
+    case .serverReflexive: return "srflx"
+    case .peerReflexive: return "prflx"
+    case .relay: return "relay"
+    case .none: return "none"
+    }
+  }
+
   static func wordKey(_ level: Int) -> String {
     ["signalChecking", "signalPoor", "signalFair", "signalGood", "signalExcellent"][max(0, min(4, level))]
   }

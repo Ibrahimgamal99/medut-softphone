@@ -1233,7 +1233,7 @@ object PhoneEngine {
             if (m != null) {
                 put("packets_lost", m.packetsLostRx)
                 put("codec", m.codecName)
-                put("ice", "${m.iceLocalType.name.lowercase(Locale.ROOT)} → ${m.iceRemoteType.name.lowercase(Locale.ROOT)}")
+                put("ice", "${Quality.iceLabel(m.iceLocalType)} → ${Quality.iceLabel(m.iceRemoteType)}")
                 put("remote_media", m.remoteAddress)
                 put("encryption", ac.crypto.ifEmpty { if (cfg.mediaEnc == "none") "none" else cfg.mediaEnc })
             } else {
@@ -1922,7 +1922,7 @@ object PhoneEngine {
                 figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.RTT_TARGET_MS),
                 listOf(l.label("qCodec", "Codec"), "${Quality.codecLabel(s.codecName)} ${s.codecClockRate / 1000} kHz"),
                 listOf(l.label("qSrtp", "Encryption"), f.crypto.ifEmpty { l.label("encNone", "None") }),
-                listOf(l.label("qIce", "Network path"), s.iceLocalType.name.lowercase(Locale.ROOT)),
+                listOf(l.label("qIce", "Network path"), Quality.iceLabel(s.iceLocalType)),
                 listOf(l.label("qJbuf", "Jitter buffer"), "${s.jitterBufferMs} ms"),
                 listOf(l.label("connection", "Connection"), "${cfg.transport.uppercase(Locale.ROOT)} · ${cfg.domain}"),
             ),

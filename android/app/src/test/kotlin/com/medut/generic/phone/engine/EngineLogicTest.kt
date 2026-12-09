@@ -18,6 +18,9 @@ class EngineLogicTest {
         assertEquals("Opus", Quality.codecLabel("opus"))
         assertEquals("PCMU", Quality.codecLabel("pcmu"))
         assertEquals("G722", Quality.codecLabel("G722"))
+        // The desktop's names (its SDK spells them so): one spelling in every history.
+        assertEquals("prflx", Quality.iceLabel(dev.medut.IceCandidateType.PEER_REFLEXIVE))
+        assertEquals("srflx", Quality.iceLabel(dev.medut.IceCandidateType.SERVER_REFLEXIVE))
     }
 
     @Test

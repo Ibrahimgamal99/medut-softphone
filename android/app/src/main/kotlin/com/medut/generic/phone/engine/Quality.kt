@@ -1,5 +1,7 @@
 package com.medut.generic.phone.engine
 
+import dev.medut.IceCandidateType
+
 /**
  * Call quality: the grade, the weak-link rule, and the figures a call keeps
  * for its history. lib/sip/quality.dart and ios/Runner/EngineSupport.swift
@@ -64,6 +66,15 @@ object Quality {
     /** A codec as people write it: "opus" is Opus, the rest in capitals (PCMU, G722). */
     fun codecLabel(name: String): String =
         if (name.equals("opus", ignoreCase = true)) "Opus" else name.uppercase(java.util.Locale.ROOT)
+
+    /** A network path end as WebRTC writes it (host, srflx, prflx, relay), as on the desktop. */
+    fun iceLabel(type: IceCandidateType): String = when (type) {
+        IceCandidateType.HOST -> "host"
+        IceCandidateType.SERVER_REFLEXIVE -> "srflx"
+        IceCandidateType.PEER_REFLEXIVE -> "prflx"
+        IceCandidateType.RELAY -> "relay"
+        IceCandidateType.NONE -> "none"
+    }
 
     /** Translation key for the grade's word. */
     fun wordKey(level: Int): String = when (level) {

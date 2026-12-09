@@ -1024,7 +1024,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     row["recording"] = ac.recordingPath
     row["rec_seconds"] = Recordings.wavSeconds(ac.recordingPath)
     row["codec"] = m?.codecName ?? ""
-    row["ice"] = m.map { "\($0.iceLocalType) → \($0.iceRemoteType)" } ?? ""
+    row["ice"] = m.map { "\(Quality.iceLabel($0.iceLocalType)) → \(Quality.iceLabel($0.iceRemoteType))" } ?? ""
     row["remote_media"] = m?.remoteAddress ?? ""
     row["packets_lost"] = m.map { Int($0.packetsLostRx) }
     // mos / mos_min: what you heard; mos_rx: what the other side heard.
@@ -1608,7 +1608,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
         figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.rttTargetMs),
         [l.label("qCodec", "Codec"), "\(Quality.codecLabel(s.codecName)) \(s.codecClockRate / 1000) kHz"],
         [l.label("qSrtp", "Encryption"), f.crypto.isEmpty ? l.label("encNone", "None") : f.crypto],
-        [l.label("qIce", "Network path"), "\(s.iceLocalType)"],
+        [l.label("qIce", "Network path"), Quality.iceLabel(s.iceLocalType)],
         [l.label("qJbuf", "Jitter buffer"), "\(s.jitterBufferMs) ms"],
         [l.label("connection", "Connection"), "\(cfg.transport.uppercased()) · \(cfg.domain)"],
       ]
