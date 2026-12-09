@@ -302,33 +302,23 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     final t = context.t;
     final sip = ref.watch(sipProvider);
     final store = ref.watch(accountsProvider);
-    final settings = ref.watch(settingsProvider);
     final selected = (_accountId != null ? store.byId(_accountId!) : null) ?? store.shownAccount;
     final rt = selected == null ? null : sip.runtimes[selected.id];
     final reg = rt?.status ?? RegStatus.off;
-    final me = selected == null ? '?' : (selected.displayName.isNotEmpty ? selected.displayName : selected.user);
     final match = _matchFor(_number);
     ref.watch(contactsProvider); // contacts join the matches once loaded
     final matches = _number.isEmpty ? const <_Match>[] : _matches(_number);
 
     return Column(children: [
-      // You (status, accounts) · the account that places the call · your status.
+      // The account that places the call · your status (one control for
+      // you: the status pill, not an avatar beside it as well).
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: Row(children: [
-          if (widget.onClose != null)
-            RoundIcon(icon: Icons.keyboard_arrow_down, size: 40, tooltip: 'close'.tr(), onTap: widget.onClose)
-          else
-            Semantics(
-              button: true,
-              label: 'yourStatus'.tr(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => showMeSheet(context),
-                child: Avatar(me, size: 40, dot: statusColor(t, settings.effectiveStatus())),
-              ),
-            ),
-          const SizedBox(width: 8),
+          if (widget.onClose != null) ...[
+            RoundIcon(icon: Icons.keyboard_arrow_down, size: 40, tooltip: 'close'.tr(), onTap: widget.onClose),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: Align(
               alignment: AlignmentDirectional.centerStart,

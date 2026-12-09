@@ -11,7 +11,9 @@ import 'package:medut_phone/core/providers.dart';
 import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/core/theme.dart';
 import 'package:medut_phone/features/dialer.dart';
+import 'package:medut_phone/features/status.dart' show StatusPill;
 import 'package:medut_phone/sip/sip_service.dart';
+import 'package:medut_phone/ui/widgets.dart' show Avatar;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A call history: empty unless a test fills it.
@@ -266,6 +268,17 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(number(tester).selection, const TextSelection.collapsed(offset: 1));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('desktop: one control for you in the header, the status pill (no avatar beside it)', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await pump(tester, const Size(420, 760), tab: ValueNotifier(0));
+      expect(find.byType(StatusPill), findsOneWidget);
+      expect(find.byType(Avatar), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
