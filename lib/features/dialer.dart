@@ -308,7 +308,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     final sip = ref.watch(sipProvider);
     final store = ref.watch(accountsProvider);
     final settings = ref.watch(settingsProvider);
-    final selected = (_accountId != null ? store.byId(_accountId!) : null) ?? store.defaultAccount;
+    final selected = (_accountId != null ? store.byId(_accountId!) : null) ?? store.shownAccount;
     final rt = selected == null ? null : sip.runtimes[selected.id];
     final reg = rt?.status ?? RegStatus.off;
     final me = selected == null ? '?' : (selected.displayName.isNotEmpty ? selected.displayName : selected.user);

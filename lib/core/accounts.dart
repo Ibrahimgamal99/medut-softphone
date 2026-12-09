@@ -439,6 +439,11 @@ class AccountStore extends ChangeNotifier {
     return enabled.firstWhere((a) => a.isDefault, orElse: () => enabled.first);
   }
 
+  /// The account to show as yours: the default one, or, with every account
+  /// turned off, the one marked default (shown as turned off, not as none).
+  SipAccountConfig? get shownAccount =>
+      defaultAccount ?? (_accounts.isEmpty ? null : _accounts.firstWhere((a) => a.isDefault, orElse: () => _accounts.first));
+
   Future<void> save(SipAccountConfig a) async {
     var list = [..._accounts];
     final i = list.indexWhere((x) => x.id == a.id);

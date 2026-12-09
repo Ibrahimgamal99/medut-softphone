@@ -412,11 +412,15 @@ class _ProfileCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.t;
-    final def = ref.watch(accountsProvider).defaultAccount;
+    final def = ref.watch(accountsProvider).shownAccount;
     final rt = def == null ? null : ref.watch(sipProvider).runtimes[def.id];
     final ok = rt?.status == RegStatus.registered;
     final name = def == null ? '' : (def.displayName.isNotEmpty ? def.displayName : def.user);
-    final badge = def == null ? null : SettingsBadge(ok ? 'registered'.tr() : 'notRegistered'.tr(), color: ok ? t.success : t.danger);
+    final badge = def == null
+        ? null
+        : !def.enabled
+            ? SettingsBadge('regOff'.tr(), color: t.text2)
+            : SettingsBadge(ok ? 'registered'.tr() : 'notRegistered'.tr(), color: ok ? t.success : t.danger);
     // At large text sizes the badge goes under the name, which keeps the width.
     final stacked = MediaQuery.textScalerOf(context).scale(10) > 13;
     return Padding(

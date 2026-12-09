@@ -173,7 +173,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     // Notifications and notices
     'appName', 'keepAliveConnecting', 'keepAliveOn', 'missedCall', 'missedCalls',
     'returnToCall', 'muted',
-    'noAccount', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
+    'noAccount', 'accountsOff', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
     'reconnectingStay', 'callLost', 'callLostTitle', 'callBack',
     // Call waiting
     'callWaiting', 'endAndAnswer', 'holdAndAnswer',

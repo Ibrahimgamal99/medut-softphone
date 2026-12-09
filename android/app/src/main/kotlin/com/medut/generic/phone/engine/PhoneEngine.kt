@@ -1533,6 +1533,16 @@ object PhoneEngine {
     // ── Placing calls and transfers ────────────────────────────────────────
 
     /** Which account places a call to [number]: the one asked for, a dial rule, the default. */
+    /** No account to use: none at all, or every one turned off (say which). */
+    private fun noAccountText(): String {
+        val all = repo.all()
+        return if (all.isNotEmpty() && all.none { it.enabled }) {
+            config.label("accountsOff", "Your account is turned off. Turn it on in Settings › Accounts.")
+        } else {
+            config.label("noAccount", "Add a SIP account first")
+        }
+    }
+
     private fun accountFor(number: String, accountId: String?): AccountRuntime? {
         if (accountId != null) runtimes[accountId]?.takeIf { !it.probe }?.let { return it }
         for (r in config.dialRules) {
@@ -1595,7 +1605,7 @@ object PhoneEngine {
         val rt = accountFor(input, accountId)
         val acct = rt?.account
         if (rt == null || acct == null) {
-            notice(config.label("noAccount", "Add a SIP account first"))
+            notice(noAccountText())
             return null
         }
         if (calls.size >= 2) {
@@ -1725,7 +1735,7 @@ object PhoneEngine {
 
     fun sendMessage(peer: String, body: String, accountId: String?): String? {
         val rt = accountFor(peer, accountId)
-        val acct = rt?.account ?: return config.label("noAccount", "Add a SIP account first")
+        val acct = rt?.account ?: return noAccountText()
         return try {
             acct.sendMessage(uriFor(rt.cfg, peer), body)
             history.addMessage(rt.cfg.id, userPart(peer), body, outgoing = true)

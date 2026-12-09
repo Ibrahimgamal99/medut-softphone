@@ -1270,6 +1270,14 @@ class DesktopEngine {
   // ── Placing calls and transfers ───────────────────────────────────────────
 
   /// Which account places a call to [number]: the one asked for, a dial rule, the default.
+  /// No account to use: none at all, or every one turned off (say which).
+  String _noAccountText() {
+    final all = repo.all;
+    return all.isNotEmpty && !all.any((a) => a.enabled)
+        ? config.label('accountsOff', 'Your account is turned off. Turn it on in Settings › Accounts.')
+        : config.label('noAccount', 'Add a SIP account first');
+  }
+
   AccountRuntime? _accountFor(String number, String? accountId) {
     final asked = runtimes[accountId];
     if (asked != null && !asked.probe) return asked;
@@ -1326,7 +1334,7 @@ class DesktopEngine {
     final rt = _accountFor(input, accountId);
     final acct = rt?.account;
     if (rt == null || acct == null) {
-      _notice(config.label('noAccount', 'Add a SIP account first'));
+      _notice(_noAccountText());
       return null;
     }
     if (calls.length >= 2) {
@@ -1440,7 +1448,7 @@ class DesktopEngine {
   Future<String?> sendMessage(String peer, String body, String? accountId) async {
     final rt = _accountFor(peer, accountId);
     final acct = rt?.account;
-    if (rt == null || acct == null) return config.label('noAccount', 'Add a SIP account first');
+    if (rt == null || acct == null) return _noAccountText();
     try {
       await acct.sendMessage(uriFor(rt.cfg, peer), body);
       await _db.addMessage(ChatMessage(accountId: rt.cfg.id, peer: userPart(peer), body: body, outgoing: true, at: DateTime.now(), read: true));

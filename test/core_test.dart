@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/core/accounts.dart';
 import 'package:medut_phone/core/db.dart';
@@ -9,9 +10,26 @@ import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/sip/quality.dart';
 import 'package:medut_phone/sip/sip_service.dart';
 import 'package:medut_phone/ui/widgets.dart' show callClock;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  test('every account turned off: the default one is still shown, as off', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    // No native side: the accounts come from the app's own storage.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('medut/native'), (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'), (_) async => null);
+    SharedPreferences.setMockInitialValues({
+      'accounts': '[{"id":"a1","name":"Office","user":"1002","domain":"pbx","isDefault":true,"enabled":false},'
+          '{"id":"a2","name":"Home","user":"7","domain":"pbx","enabled":false}]',
+    });
+    final store = await AccountStore.load();
+    expect(store.defaultAccount, isNull);
+    expect(store.shownAccount?.id, 'a1');
+  });
+
   group('provisioning', () {
     test('reads a Medut-SDK account JSON', () {
       final a = SipAccountConfig.parseProvisioning('''

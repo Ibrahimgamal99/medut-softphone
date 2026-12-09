@@ -156,9 +156,16 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
             onPressed: () => _togglePause(sip),
           ),
-          IconButton(tooltip: 'copy'.tr(), icon: const Icon(Icons.copy_all_outlined), onPressed: shown.isEmpty ? null : () => _copy(shown)),
           IconButton(tooltip: 'share'.tr(), icon: const Icon(Icons.ios_share), onPressed: () => _share(sip)),
-          IconButton(tooltip: 'clearLog'.tr(), icon: const Icon(Icons.delete_outline), onPressed: () => _clear(sip)),
+          // Copy and Clear under More, so the title keeps its room on a phone.
+          PopupMenuButton<int>(
+            tooltip: 'more'.tr(),
+            onSelected: (v) => v == 0 ? _copy(shown) : _clear(sip),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 0, enabled: shown.isNotEmpty, child: Text('copy'.tr())),
+              PopupMenuItem(value: 1, child: Text('clearLog'.tr())),
+            ],
+          ),
         ],
       ),
       body: Column(children: [

@@ -1302,6 +1302,15 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private var linkWait: Timer?
 
+  /// No account to use: none at all, or every one turned off (say which).
+  private func noAccountText() -> String {
+    let all = repo.all()
+    if !all.isEmpty && !all.contains(where: { $0.enabled }) {
+      return config.label("accountsOff", "Your account is turned off. Turn it on in Settings › Accounts.")
+    }
+    return config.label("noAccount", "Add a SIP account first")
+  }
+
   private func accountFor(_ number: String, accountId: String?) -> AccountRuntime? {
     if let id = accountId, let rt = runtimes[id], !rt.probe { return rt }
     for r in config.dialRules where r.matches(number) {
@@ -1315,7 +1324,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   @discardableResult
   func dial(_ input: String, accountId: String?, name: String?) -> ActiveCall? {
     guard let rt = accountFor(input, accountId: accountId), let acct = rt.account else {
-      notice(config.label("noAccount", "Add a SIP account first"))
+      notice(noAccountText())
       return nil
     }
     if calls.count >= 2 {
@@ -1429,7 +1438,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// Null when sent, else why not.
   func sendMessage(_ peer: String, _ body: String, accountId: String?) -> String? {
     guard let rt = accountFor(peer, accountId: accountId), let acct = rt.account else {
-      return config.label("noAccount", "Add a SIP account first")
+      return noAccountText()
     }
     do {
       try acct.sendMessage(to: uriFor(rt.cfg, peer), body: body)
