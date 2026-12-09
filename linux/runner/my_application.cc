@@ -39,8 +39,8 @@ static gint whole(FlValue* v) {
   }
 }
 
-// "minSize": the smallest the window may be (both columns, or the ringing
-// and small call cards). GTK writes the window's size hints itself, from
+// "minSize": the smallest the window may be (the app, or the ringing and
+// small call cards). GTK writes the window's size hints itself, from
 // what its content asks for, over any set on the GDK window; so the view
 // asks for that size.
 static void method_call_cb(FlMethodChannel* channel, FlMethodCall* call, gpointer user_data) {
@@ -128,7 +128,7 @@ static void my_application_activate(GApplication* application) {
   }
   set_icon(window);
 
-  gtk_window_set_default_size(window, 1040, 720);
+  gtk_window_set_default_size(window, 420, 760);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

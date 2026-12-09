@@ -7,8 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/db.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
-import '../desktop/call_view.dart';
-import '../desktop/desktop_shell.dart';
 import '../desktop/platform.dart';
 import '../sip/native_bridge.dart';
 import 'activity.dart';
@@ -19,9 +17,13 @@ import 'contacts_screen.dart';
 import 'settings_screen.dart';
 
 /// Bottom tabs (Calls · Contacts · Settings), the dial button that opens the
-/// keypad over Calls and Contacts, and the bar that returns to a call running
-/// on the native screen. On a computer the same tabs and bottom bar fill the
-/// left of the window, and the keypad, or the call, is always on the right.
+/// keypad over Calls and Contacts, and the card that returns to a call. On a
+/// computer the keypad is a tab of its own, first, rather than a button; the
+/// call fills the window (DesktopFrame).
+enum _Tab { keypad, calls, contacts, settings }
+
+List<_Tab> get _tabs => isDesktop ? _Tab.values : const [_Tab.calls, _Tab.contacts, _Tab.settings];
+
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
@@ -30,7 +32,7 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
-  int _tab = 0; // Calls
+  _Tab _tab = isDesktop ? _Tab.keypad : _Tab.calls;
   final _addCallMode = ValueNotifier<bool>(false);
   final _subs = <StreamSubscription<dynamic>>[];
 
@@ -54,30 +56,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     for (final s in _subs) {
       s.cancel();
     }
-    if (isDesktop) DesktopShell.instance.paneShowsCall.value = false;
     super.dispose();
   }
 
-  void _selectTab(int i) {
-    setState(() => _tab = i);
-    if (i == 0) {
+  void _selectTab(_Tab tab) {
+    setState(() => _tab = tab);
+    if (tab == _Tab.calls) {
       ref.read(settingsProvider).activitySeenAt = DateTime.now();
       ref.read(sipProvider).missedSeen();
     }
   }
-
-  /// Tells the desktop frame whether the call is in this pane (wide, and no
-  /// page pushed over the tabs) or must be laid over the app.
-  void _paneShowsCall(bool on) {
-    final pane = DesktopShell.instance.paneShowsCall;
-    if (pane.value == on) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => pane.value = on);
-  }
-
-  /// The desktop window is never narrower than both columns
-  /// (DesktopShell.minSize); only the ringing and small call cards are, and
-  /// the tabs are hidden under those.
-  static const _twoColumnsFrom = 700.0;
 
   /// A notification or the native call screen hands over to Flutter for
   /// these flows (Transfer and Add call stay on the call screen).
@@ -90,21 +78,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         final name = sip.nameFor(peer);
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: peer, title: name.isNotEmpty ? name : peer)));
       case 'activity':
-        setState(() => _tab = 0);
-        ref.read(settingsProvider).activitySeenAt = DateTime.now();
-        sip.missedSeen();
+        _selectTab(_Tab.calls);
       case final r when r.startsWith('dial:'):
         // A number tapped in another app, for the user to check and call.
         dialFill.value = r.substring(5);
-        if (_wideKeypadShown) return;
         Navigator.of(context).popUntil((r) => r.isFirst);
-        _openKeypad();
+        if (isDesktop) {
+          _selectTab(_Tab.keypad);
+        } else {
+          _openKeypad();
+        }
     }
   }
-
-  /// Desktop: the keypad is always on screen beside the tabs.
-  bool get _wideKeypadShown =>
-      isDesktop && (MediaQuery.maybeSizeOf(context)?.width ?? 0) >= _twoColumnsFrom && !ref.read(sipProvider).hasCall;
 
   /// The keypad, full screen over the tabs.
   void _openKeypad() {
@@ -115,61 +100,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ));
   }
 
+  Widget _screen(_Tab tab) => switch (tab) {
+        _Tab.keypad => DialerScreen(addCallMode: _addCallMode, onShow: () => _selectTab(_Tab.keypad)),
+        _Tab.calls => const ActivityScreen(),
+        _Tab.contacts => const ContactsScreen(),
+        _Tab.settings => const SettingsScreen(),
+      };
+
   @override
   Widget build(BuildContext context) {
-    if (!isDesktop) return _narrow(context);
-    final current = ModalRoute.of(context)?.isCurrent ?? true;
-    return LayoutBuilder(builder: (context, c) {
-      final wide = c.maxWidth >= _twoColumnsFrom;
-      _paneShowsCall(wide && current && ref.read(sipProvider).hasCall);
-      return wide ? _wide(context) : _narrow(context);
-    });
-  }
-
-  /// Desktop: the phone's tabs and bottom bar on the left, the keypad or
-  /// the call on the right.
-  Widget _wide(BuildContext context) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
+    final tabs = _tabs;
     return Scaffold(
-      body: SafeArea(
-        child: Row(children: [
-          Expanded(
-            child: LayoutBuilder(
-              // The tabs size themselves as on a phone as wide as this column.
-              builder: (context, c) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(size: c.biggest),
-                child: Column(children: [
-                  if (!sip.online) const OfflineBar(),
-                  Expanded(
-                    child: IndexedStack(index: _tab, children: const [
-                      ActivityScreen(),
-                      ContactsScreen(),
-                      SettingsScreen(),
-                    ]),
-                  ),
-                  _BottomNav(index: _tab, onTap: _selectTab, tokens: t),
-                ]),
-              ),
-            ),
-          ),
-          VerticalDivider(width: 1, color: t.border),
-          SizedBox(
-            width: 400,
-            child: sip.hasCall
-                ? const DesktopCallView(embedded: true)
-                : DialerScreen(addCallMode: _addCallMode),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _narrow(BuildContext context) {
-    final t = context.t;
-    final sip = ref.watch(sipProvider);
-    return Scaffold(
-      floatingActionButton: _tab < 2
+      floatingActionButton: !isDesktop && (_tab == _Tab.calls || _tab == _Tab.contacts)
           ? FloatingActionButton(
               tooltip: 'tabKeypad'.tr(),
               onPressed: _openKeypad,
@@ -185,16 +129,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           if (!sip.online) const OfflineBar(),
           Expanded(
             child: FloatingCallLayer(
-              child: IndexedStack(index: _tab, children: const [
-                ActivityScreen(),
-                ContactsScreen(),
-                SettingsScreen(),
-              ]),
+              child: IndexedStack(index: tabs.indexOf(_tab), children: [for (final tab in tabs) _screen(tab)]),
             ),
           ),
         ]),
       ),
-      bottomNavigationBar: _BottomNav(index: _tab, onTap: _selectTab, tokens: t),
+      bottomNavigationBar: _BottomNav(tabs: tabs, current: _tab, onTap: _selectTab, tokens: t),
     );
   }
 }
@@ -229,9 +169,10 @@ class OfflineBar extends StatelessWidget {
 }
 
 class _BottomNav extends ConsumerWidget {
-  const _BottomNav({required this.index, required this.onTap, required this.tokens});
-  final int index;
-  final ValueChanged<int> onTap;
+  const _BottomNav({required this.tabs, required this.current, required this.onTap, required this.tokens});
+  final List<_Tab> tabs;
+  final _Tab current;
+  final ValueChanged<_Tab> onTap;
   final Tokens tokens;
 
   @override
@@ -239,7 +180,6 @@ class _BottomNav extends ConsumerWidget {
     final t = tokens;
     final db = ref.watch(dbProvider);
     final seen = ref.watch(settingsProvider).activitySeenAt;
-    final items = _navItems();
     return Container(
       color: t.nav,
       child: SafeArea(
@@ -247,13 +187,13 @@ class _BottomNav extends ConsumerWidget {
         child: Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 6),
           child: Row(children: [
-            for (var i = 0; i < items.length; i++)
+            for (final tab in tabs)
               Expanded(
                 child: Semantics(
-                  selected: i == index,
+                  selected: tab == current,
                   button: true,
                   child: InkWell(
-                    onTap: () => onTap(i),
+                    onTap: () => onTap(tab),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 48),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -263,12 +203,12 @@ class _BottomNav extends ConsumerWidget {
                             width: 56,
                             height: 30,
                             decoration: BoxDecoration(
-                              color: i == index ? t.accentSoft : Colors.transparent,
+                              color: tab == current ? t.accentSoft : Colors.transparent,
                               borderRadius: BorderRadius.circular(15),
                             ),
-                            child: Icon(items[i].$1, size: 21, color: i == index ? t.accentText : t.text2),
+                            child: Icon(_navItem(tab).$1, size: 21, color: tab == current ? t.accentText : t.text2),
                           ),
-                          if (i == 0)
+                          if (tab == _Tab.calls)
                             FutureBuilder<int>(
                               future: _navBadge(db, seen),
                               builder: (_, s) => (s.data ?? 0) == 0
@@ -286,11 +226,13 @@ class _BottomNav extends ConsumerWidget {
                             ),
                         ]),
                         const SizedBox(height: 3),
-                        Text(items[i].$2,
+                        Text(_navItem(tab).$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 11,
-                                fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
-                                color: i == index ? t.accentText : t.text2)),
+                                fontWeight: tab == current ? FontWeight.w700 : FontWeight.w500,
+                                color: tab == current ? t.accentText : t.text2)),
                       ]),
                     ),
                   ),
@@ -306,8 +248,9 @@ class _BottomNav extends ConsumerWidget {
 /// The Calls tab's badge: missed calls since you last looked, and unread messages.
 Future<int> _navBadge(LocalDb db, DateTime seen) async => await db.missedSince(seen) + await db.unreadCount();
 
-List<(IconData, String)> _navItems() => [
-      (Icons.schedule, 'tabCalls'.tr()),
-      (Icons.people_outline, 'tabContacts'.tr()),
-      (Icons.settings_outlined, 'settings'.tr()),
-    ];
+(IconData, String) _navItem(_Tab tab) => switch (tab) {
+      _Tab.keypad => (Icons.dialpad, 'tabKeypad'.tr()),
+      _Tab.calls => (Icons.schedule, 'tabCalls'.tr()),
+      _Tab.contacts => (Icons.people_outline, 'tabContacts'.tr()),
+      _Tab.settings => (Icons.settings_outlined, 'settings'.tr()),
+    };

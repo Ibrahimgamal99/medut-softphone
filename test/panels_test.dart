@@ -31,31 +31,12 @@ void main() {
     });
   });
 
-  test('a full page over the home screen is seen, a dialog is not', () async {
-    final pages = PagesOverHome();
-    final home = MaterialPageRoute<void>(builder: (_) => const SizedBox());
-    final settings = MaterialPageRoute<void>(builder: (_) => const SizedBox());
-    final dialog = RawDialogRoute<void>(pageBuilder: (_, _, _) => const SizedBox());
-    pages.didPush(home, null);
-    await Future<void>.delayed(Duration.zero);
-    expect(pages.covered.value, isFalse);
-    pages.didPush(dialog, home);
-    await Future<void>.delayed(Duration.zero);
-    expect(pages.covered.value, isFalse);
-    pages.didPush(settings, dialog);
-    await Future<void>.delayed(Duration.zero);
-    expect(pages.covered.value, isTrue);
-    pages.didPop(settings, dialog);
-    await Future<void>.delayed(Duration.zero);
-    expect(pages.covered.value, isFalse);
-  });
-
   testWidgets('menus close when the window loses focus; dialogs stay', (tester) async {
-    final pages = PagesOverHome();
+    final menus = OpenMenus();
     final key = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(
       navigatorKey: key,
-      navigatorObservers: [pages],
+      navigatorObservers: [menus],
       home: const Scaffold(body: SizedBox()),
     ));
     final nav = key.currentState!;
@@ -68,11 +49,11 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('a menu item'), findsOneWidget);
-    pages.closeMenus();
+    menus.close();
     await tester.pumpAndSettle();
     expect(find.text('a menu item'), findsNothing);
     expect(find.text('a form'), findsOneWidget);
-    pages.closeMenus(); // nothing more to close: the form stays
+    menus.close(); // nothing more to close: the form stays
     await tester.pumpAndSettle();
     expect(find.text('a form'), findsOneWidget);
   });

@@ -34,20 +34,16 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   static final instance = DesktopShell._();
 
   static const _channel = MethodChannel('medut/desktop');
-  static const normalSize = Size(1040, 720);
-  /// Both columns: the tabs at a phone's width, and the 400-wide keypad.
-  static const minSize = Size(760, 560);
+  /// One column, like the phone: the keypad is a tab.
+  static const normalSize = Size(420, 760);
+  static const minSize = Size(360, 640);
   static const popupSize = Size(380, 216);
   static const miniSize = Size(360, 76);
 
   final mode = ValueNotifier<WindowMode>(WindowMode.normal);
 
-  /// The call screen is in front (over the tabs, or in the wide layout's pane).
+  /// The call screen is in front, over the tabs.
   final callOpen = ValueNotifier<bool>(false);
-
-  /// The wide layout's right-hand pane is on screen and shows the call
-  /// there, so it is not also laid over the app (HomeShell sets it).
-  final paneShowsCall = ValueNotifier<bool>(false);
 
   late AppSettings _settings;
   late LocalDb _db;
@@ -148,7 +144,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   @override
   void onWindowBlur() {
     _focused = false;
-    DesktopFrame.pages.closeMenus();
+    DesktopFrame.menus.close();
   }
 
   @override
@@ -271,7 +267,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   Future<void> _enterMini() async {
     if (mode.value != WindowMode.normal || _engine.calls.isEmpty) return;
     _miniFrom = await windowManager.getBounds();
-    DesktopFrame.pages.closeMenus();
+    DesktopFrame.menus.close();
     mode.value = WindowMode.mini;
     callOpen.value = true;
     await _minSize(const Size(260, 64));
@@ -328,7 +324,7 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       _wasVisible = visible;
       _wasMinimized = minimized;
       _savedBounds = await windowManager.getBounds();
-      DesktopFrame.pages.closeMenus();
+      DesktopFrame.menus.close();
       mode.value = WindowMode.ringing;
       await _minSize(const Size(300, 160));
       if (minimized) await windowManager.restore();

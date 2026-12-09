@@ -66,11 +66,15 @@ class KeypadPage extends StatelessWidget {
 }
 
 class DialerScreen extends ConsumerStatefulWidget {
-  const DialerScreen({super.key, required this.addCallMode, this.onClose});
+  const DialerScreen({super.key, required this.addCallMode, this.onClose, this.onShow});
   final ValueNotifier<bool> addCallMode;
 
   /// Shown as a close button in place of the avatar (the keypad page).
   final VoidCallback? onClose;
+
+  /// Desktop, the keypad tab: brings the tab up when a number is typed
+  /// while another tab is showing.
+  final VoidCallback? onShow;
 
   @override
   ConsumerState<DialerScreen> createState() => _DialerScreenState();
@@ -122,12 +126,28 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 
   void _changed() => setState(() {});
 
+  /// Desktop: back on the keypad tab, the number takes the keyboard.
+  bool _shown = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = Visibility.of(context);
+    if (isDesktop && shown && !_shown) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+    _shown = shown;
+  }
+
   /// The whole number, the cursor after it.
   void _set(String number) =>
       _ctrl.value = TextEditingValue(text: number, selection: TextSelection.collapsed(offset: number.length));
 
   /// Desktop: what is typed while no text field has the keyboard goes into
-  /// the number, so a number can be typed straight away.
+  /// the number, so a number can be typed straight away; from another tab,
+  /// the keypad tab comes up with it.
   bool _typedAnywhere(KeyEvent e) {
     if (e is KeyUpEvent || !mounted || _focus.hasFocus) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
@@ -139,7 +159,13 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     if (focused != null && (focused.widget is EditableText || focused.findAncestorStateOfType<EditableTextState>() != null)) {
       return false;
     }
-    _focus.requestFocus();
+    if (!Visibility.of(context)) {
+      final show = widget.onShow;
+      if (show == null) return false;
+      show(); // the tab takes the keyboard once it is up (didChangeDependencies)
+    } else {
+      _focus.requestFocus();
+    }
     _insert(dialDigits(c));
     return true;
   }

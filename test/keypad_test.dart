@@ -47,7 +47,10 @@ void main() {
       );
 
   Future<void> pump(WidgetTester tester, Size size,
-      {RegStatus status = RegStatus.registered, VoidCallback? onClose, List<CallRecord> history = const []}) async {
+      {RegStatus status = RegStatus.registered,
+      VoidCallback? onClose,
+      List<CallRecord> history = const [],
+      ValueNotifier<int>? tab}) async {
     final settings = await AppSettings.load();
     final db = _FakeDb()..records = history;
     sip = SipService(store: store, settings: settings, db: db);
@@ -65,7 +68,20 @@ void main() {
       ],
       child: MaterialApp(
         theme: ThemeData(useMaterial3: true, extensions: const [Tokens.light]),
-        home: Scaffold(body: SafeArea(child: DialerScreen(addCallMode: ValueNotifier(false), onClose: onClose))),
+        home: Scaffold(
+          body: SafeArea(
+            child: tab == null
+                ? DialerScreen(addCallMode: ValueNotifier(false), onClose: onClose)
+                // The desktop's tabs: the keypad first, another tab in front.
+                : ValueListenableBuilder<int>(
+                    valueListenable: tab,
+                    builder: (_, i, _) => IndexedStack(index: i, children: [
+                      DialerScreen(addCallMode: ValueNotifier(false), onShow: () => tab.value = 0),
+                      const Center(child: Text('another tab')),
+                    ]),
+                  ),
+          ),
+        ),
       ),
     ));
     await tester.pump();
@@ -225,6 +241,25 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await tester.pump();
       expect(c.text, '');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('desktop: a number typed on another tab brings up the keypad tab with it', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      final tab = ValueNotifier(1);
+      await pump(tester, const Size(420, 760), tab: tab);
+      expect(find.text('another tab'), findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit7);
+      await tester.pump();
+      await tester.pump();
+      expect(tab.value, 0);
+      expect(number(tester).text, '7');
+      expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
