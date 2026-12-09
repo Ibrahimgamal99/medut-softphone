@@ -337,6 +337,7 @@
   "qualityNotMeasured": "قصيرة جدًا للقياس",
   "recordingsFolder": "حفظ التسجيلات في",
   "folderShared": "ذاكرة الهاتف (افتراضي)",
+  "folderSharedPc": "هذا الكمبيوتر (افتراضي)",
   "folderSharedAndroid": "الذاكرة الداخلية › Recordings › Medut، بجانب Download وDCIM",
   "folderSharedIos": "تطبيق الملفات ← على iPhone ← ميدوت ← Recordings",
   "folderPrivate": "داخل التطبيق فقط",

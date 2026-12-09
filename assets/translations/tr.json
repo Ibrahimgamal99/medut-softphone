@@ -337,6 +337,7 @@
   "qualityNotMeasured": "Ölçmek için çok kısa",
   "recordingsFolder": "Kayıtların konumu",
   "folderShared": "Telefon depolama alanı (varsayılan)",
+  "folderSharedPc": "Bu bilgisayar (varsayılan)",
   "folderSharedAndroid": "Dahili depolama › Recordings › Medut, Download ve DCIM'in yanında",
   "folderSharedIos": "Dosyalar uygulaması → iPhone'umda → Medut → Recordings",
   "folderPrivate": "Yalnızca uygulamanın içinde",

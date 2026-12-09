@@ -337,6 +337,7 @@
   "qualityNotMeasured": "通话太短，无法测量",
   "recordingsFolder": "录音保存位置",
   "folderShared": "手机存储（默认）",
+  "folderSharedPc": "此电脑（默认）",
   "folderSharedAndroid": "内部存储 › Recordings › Medut，与 Download 和 DCIM 同级",
   "folderSharedIos": "“文件” App → 我的 iPhone → Medut → Recordings",
   "folderPrivate": "仅限应用内",

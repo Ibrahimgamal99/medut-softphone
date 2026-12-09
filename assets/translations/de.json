@@ -337,6 +337,7 @@
   "qualityNotMeasured": "Zu kurz zum Messen",
   "recordingsFolder": "Aufnahmen speichern in",
   "folderShared": "Telefonspeicher (Standard)",
+  "folderSharedPc": "Dieser Computer (Standard)",
   "folderSharedAndroid": "Interner Speicher › Recordings › Medut, neben Download und DCIM",
   "folderSharedIos": "Dateien-App → Auf meinem iPhone → Medut → Recordings",
   "folderPrivate": "Nur in der App",

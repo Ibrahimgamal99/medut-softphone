@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../ui/panels.dart';
 import '../core/accounts.dart' show codecNames, kCodecs;
+import '../core/bidi.dart' show ltrIsolate;
 import '../core/providers.dart';
 import '../core/settings.dart' show AppSettings;
 import '../core/theme.dart';
@@ -245,11 +246,12 @@ class SettingsScreen extends ConsumerWidget {
               icon: Icons.folder_outlined,
               tint: t.warn,
               title: 'recordingsFolder'.tr(),
+              // The path left to right as one piece: in Arabic its slashes would flip.
               subtitle: '${switch (s.recordingDir) {
                 'private' => 'folderPrivate'.tr(),
                 'custom' => 'folderCustom'.tr(),
-                _ => 'folderShared'.tr(),
-              }}\n${snap.data?.path ?? ''}',
+                _ => isDesktop ? 'folderSharedPc'.tr() : 'folderShared'.tr(),
+              }}\n${snap.data == null ? '' : ltrIsolate(snap.data!.path)}',
               onTap: () => showFormPanel<void>(
                   context: context, showDragHandle: true, builder: (_) => const _RecordingFolderSheet()),
             ),
@@ -1084,7 +1086,7 @@ class _RecordingFolderSheet extends ConsumerWidget {
             RadioListTile<String>(
               value: 'shared',
               activeColor: t.accent,
-              title: Text('folderShared'.tr()),
+              title: Text(isDesktop ? 'folderSharedPc'.tr() : 'folderShared'.tr()),
               subtitle: Text(Platform.isIOS
                   ? 'folderSharedIos'.tr()
                   : isDesktop
@@ -1102,7 +1104,7 @@ class _RecordingFolderSheet extends ConsumerWidget {
                 value: 'custom',
                 activeColor: t.accent,
                 title: Text('folderCustom'.tr()),
-                subtitle: Text(s.recordingCustomDir.isEmpty ? 'folderCustomSub'.tr() : s.recordingCustomDir),
+                subtitle: Text(s.recordingCustomDir.isEmpty ? 'folderCustomSub'.tr() : ltrIsolate(s.recordingCustomDir)),
                 secondary: TextButton(onPressed: pickCustom, child: Text('chooseFile'.tr())),
               ),
             const SizedBox(height: 6),
