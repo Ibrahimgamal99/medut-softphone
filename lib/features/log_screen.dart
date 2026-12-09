@@ -5,16 +5,14 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../core/accounts.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../desktop/desktop_files.dart';
-import '../desktop/platform.dart';
 import '../sip/native_bridge.dart';
 import '../sip/sip_service.dart';
+import '../ui/widgets.dart';
 
 /// How bad a log line reads: a failure, a warning (retrying, reconnecting),
 /// or nothing to worry about.
@@ -113,14 +111,7 @@ class _LogScreenState extends ConsumerState<LogScreen> {
     final full = await NativeBridge.instance.fullLog();
     final body = (full == null || full.trim().isEmpty) ? [...sip.connLog, '', ...sip.sipLog].join('\n') : full;
     final text = '${logHeader(sip, app: const String.fromEnvironment('MEDUT_VERSION', defaultValue: ''), os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}', at: DateTime.now())}\n$body';
-    final name = 'medut-${DateTime.now().millisecondsSinceEpoch}.log';
-    if (isDesktop) {
-      await saveTextAs(name, text);
-      return;
-    }
-    final f = File('${(await getTemporaryDirectory()).path}/$name');
-    await f.writeAsString(text);
-    await Share.shareXFiles([XFile(f.path)]);
+    await shareTextFile('medut-${DateTime.now().millisecondsSinceEpoch}.log', text);
   }
 
   Future<void> _clear(SipService sip) async {
@@ -170,16 +161,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
       ),
       body: Column(children: [
         // Each account, live: its state, why, and Register again.
+        if (!sip.online) const OfflineBar(),
         for (final rt in sip.runtimes.values) _AccountRow(rt: rt, onRetry: () => sip.retryNow(rt.cfg.id)),
-        if (!sip.online)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Row(children: [
-              Icon(Icons.cloud_off, size: 16, color: t.danger),
-              const SizedBox(width: 8),
-              Expanded(child: Text('offlineBanner'.tr(), style: TextStyle(fontSize: 12.5, color: t.danger))),
-            ]),
-          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: SegmentedButton<String>(
@@ -251,13 +234,9 @@ class _AccountRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final (color, word) = switch (rt.status) {
-      RegStatus.registered => (t.success, 'regRegistered'.tr()),
-      RegStatus.registering => (t.warn, 'regRegistering'.tr()),
-      RegStatus.reconnecting => (t.warn, 'regReconnecting'.tr()),
-      RegStatus.failed => (t.danger, 'notConnected'.tr()),
-      RegStatus.off => (t.text2, 'regOff'.tr()),
-    };
+    // The same words and colours as Settings and the keypad, and the server's own reason.
+    final color = regColor(t, rt.status);
+    final word = regText(rt);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
       child: Row(children: [

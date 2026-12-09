@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/core/accounts.dart';
 import 'package:medut_phone/core/contacts.dart';
+import 'package:medut_phone/core/bidi.dart' show dialDigits;
 import 'package:medut_phone/core/db.dart';
 import 'package:medut_phone/core/providers.dart';
 import 'package:medut_phone/core/settings.dart';

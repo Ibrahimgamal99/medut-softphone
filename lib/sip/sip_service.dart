@@ -159,10 +159,10 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   static const _labelKeys = [
     'incomingOn', 'incomingCall', 'answer', 'decline', 'busy', 'message', 'mute', 'unmute', 'keypad',
     'speaker', 'earpiece', 'bluetooth', 'headset', 'hold', 'resume', 'addCall', 'transfer', 'record',
-    'stopRecord', 'hide', 'onHold', 'swap', 'callDetails', 'audioOutput', 'cancel', 'complete',
+    'stopRecord', 'hide', 'onHold', 'swap', 'audioOutput', 'cancel', 'complete',
     'more', 'callQuality', 'youHear', 'theyHear', 'encrypted', 'recShort', 'call',
     // Status lines and the warm-transfer bar
-    'transferring', 'ringing', 'calling', 'connecting', 'reconnecting', 'poorConnection', 'recordingNow',
+    'transferring', 'ringing', 'calling', 'connecting', 'poorConnection', 'recordingNow',
     'xferConnectedTo', 'xferCalling', 'xferHintTalking', 'xferHintCalling', 'xferJoin', 'xferBack',
     // The quality pill and sheet
     'signalExcellent', 'signalGood', 'signalFair', 'signalPoor', 'signalChecking',

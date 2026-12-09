@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:win32_registry/win32_registry.dart';
 
+import '../core/bidi.dart' show dialDigits;
+
 /// What the command line asks for: a number to call (from a tel:, sip:,
 /// sips: or callto: link, or a bare number), answer / hang up, and whether
 /// the app was started at login (stay in the tray).
@@ -37,7 +39,7 @@ class LaunchRequest {
     var s = link.trim();
     final scheme = RegExp(r'^(tel|sips?|callto):(//)?', caseSensitive: false).firstMatch(s);
     if (scheme != null) {
-      s = _foldDigits(Uri.decodeComponent(s.substring(scheme.end)));
+      s = dialDigits(Uri.decodeComponent(s.substring(scheme.end)));
       final sip = scheme.group(1)!.toLowerCase().startsWith('sip');
       // Parameters and headers are the link's, not the number's; so are a
       // tel: link's pauses (",").
@@ -45,16 +47,10 @@ class LaunchRequest {
       if (!sip) s = s.replaceAll(RegExp(r'[\s\-().]'), '');
       return s.isEmpty ? null : s;
     }
-    final bare = _foldDigits(s).replaceAll(RegExp(r'[\s\-().]'), '');
+    final bare = dialDigits(s).replaceAll(RegExp(r'[\s\-().]'), '');
     return RegExp(r'^\+?[\d*#]{2,}$').hasMatch(bare) ? bare : null;
   }
 }
-
-/// Arabic-Indic and Persian digits as 0-9, one for one.
-String _foldDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
-      final c = m[0]!.codeUnitAt(0);
-      return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
-    });
 
 /// Medut as the app that opens tel:, sip: and callto: links.
 ///

@@ -120,7 +120,9 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     h.missed = (count, latest, title) => unawaited(_notify(_missedId, title, latest, route: 'activity'));
     h.message = (peer, who, body) => unawaited(_notify(_messageId, who, body, route: 'chat:$peer'));
     // A dropped call: the notification opens the keypad with its number, to call back.
-    h.callLost = (who, number, title) => unawaited(_notify(_lostId, title, who, route: 'dial:$number'));
+    // As on Android: the notice fills the keypad, its Call back calls.
+    h.callLost = (who, number, title) => unawaited(_notify(_lostId, title, who,
+        route: 'dial:$number', actions: [LinuxNotificationAction(key: 'callBack', label: 'callBack'.tr())]));
     h.status = (_, _, _) => _scheduleTray();
     h.foreground = () => _focused;
     _db.addListener(_scheduleTray);
@@ -389,13 +391,14 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     );
   }
 
-  Future<void> _notify(int id, String title, String body, {required String route}) async {
+  Future<void> _notify(int id, String title, String body,
+      {required String route, List<LinuxNotificationAction> actions = const []}) async {
     if (_notes == null) return; // Windows: the tray shows it
     await _notes.show(
       id: id,
       title: title,
       body: body,
-      notificationDetails: LinuxNotificationDetails(icon: FilePathLinuxIcon(_iconFile)),
+      notificationDetails: LinuxNotificationDetails(icon: FilePathLinuxIcon(_iconFile), actions: actions),
       payload: route,
     );
   }
@@ -408,6 +411,13 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       case 'decline':
         final waiting = _engine.snapshotNotifier.value['waiting'] != null;
         await _engine.action(waiting ? 'declineWaiting' : 'decline');
+      case 'callBack' when payload != null && payload.startsWith('dial:'):
+        await showWindow();
+        final number = payload.substring('dial:'.length);
+        // Always a call, whatever the link setting; otherwise the keypad.
+        if (!_engine.callFromLink(number, oneTap: true)) {
+          NativeBridge.instance.deliver('openRoute', {'route': payload});
+        }
       default:
         await showWindow();
         if (payload != null && payload != 'ring') NativeBridge.instance.deliver('openRoute', {'route': payload});

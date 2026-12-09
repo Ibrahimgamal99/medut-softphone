@@ -26,6 +26,25 @@ import UserNotifications
     completionHandler([.banner, .list, .sound])
   }
 
+  /// A dropped call's notice: its Call back calls (waiting for the account if
+  /// it has to); a tap, or a call that can't be placed, fills the keypad.
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let content = response.notification.request.content
+    guard content.categoryIdentifier == PhoneEngine.lostCategory, let number = content.userInfo["dial"] as? String else {
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
+      return
+    }
+    let fill: (String) -> Void = { n in MedutBridge.shared.toDart("openRoute", ["route": "dial:\(n)"]) }
+    let callBack = response.actionIdentifier == PhoneEngine.callBackAction
+    DispatchQueue.main.async {
+      if !(callBack && PhoneEngine.shared.callFromLink(number, oneTap: true, fill: fill)) { fill(Numbers.linkTarget(number)) }
+    }
+    completionHandler()
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     // On a background launch (VoIP push) there is no window yet; some plugins
     // look for one while registering.

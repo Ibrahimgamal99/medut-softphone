@@ -1299,9 +1299,10 @@ class DesktopEngine {
   /// reconnecting: a failed account is retried at once). False when it will
   /// not call (setting off, no account, a call already up): the number goes
   /// in the keypad instead. A second link replaces the first one's wait; a
-  /// call that comes in meanwhile ends it. As PhoneEngine.callFromLink does.
-  bool callFromLink(String target) {
-    if (!config.linkOneTap || target.isEmpty || calls.isNotEmpty || _accountFor(target, null) == null) return false;
+  /// call that comes in meanwhile ends it. [oneTap]: Call back on a dropped
+  /// call's notice, a call whatever the setting. As PhoneEngine.callFromLink.
+  bool callFromLink(String target, {bool oneTap = false}) {
+    if (!(oneTap || config.linkOneTap) || target.isEmpty || calls.isNotEmpty || _accountFor(target, null) == null) return false;
     _linkWait?.cancel();
     final since = DateTime.now();
     void step() {
@@ -1586,7 +1587,6 @@ class DesktopEngine {
       'held': f.phase == Phase.held,
       'recording': f.recording,
       'mos': tick?.mos == null ? '' : _fmt(tick!.mos!, 1),
-      'mosYou': tick?.mos == null ? '' : _fmt(tick!.mos!, 1),
       'mosThem': tick?.mosThem == null ? '' : _fmt(tick!.mosThem!, 1),
       'encrypted': f.crypto.isNotEmpty,
       // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.

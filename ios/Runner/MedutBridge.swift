@@ -27,7 +27,6 @@ struct CallSnapshot {
   var qualityLevel: Int { (raw["qualityLevel"] as? NSNumber)?.intValue ?? 0 }
   var qualityWord: String { raw["qualityWord"] as? String ?? "" }
   /// MOS of what you hear, and of what the other side hears ("" until measured).
-  var mosYou: String { raw["mosYou"] as? String ?? "" }
   var mosThem: String { raw["mosThem"] as? String ?? "" }
   var encrypted: Bool { raw["encrypted"] as? Bool ?? false }
   /// ok | reconnecting | weak

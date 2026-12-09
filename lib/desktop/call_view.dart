@@ -797,7 +797,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
       ]),
       const SizedBox(height: 12),
       Row(children: [
-        mosBox(_l('youHear', 'You hear'), s.s('mosYou')),
+        mosBox(_l('youHear', 'You hear'), s.s('mos')),
         const SizedBox(width: 8),
         mosBox(_l('theyHear', 'They hear'), s.s('mosThem')),
       ]),
@@ -884,7 +884,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-          child: Text(_l('transferWho', 'Transfer {a}').replaceAll('{a}', s.title),
+          child: Text(_l('transferWho', 'Transfer {a}').replaceAll('{a}', ltrNumbers(s.title)),
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
         ),
         const SizedBox(width: 8),

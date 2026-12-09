@@ -113,31 +113,24 @@ class DesktopRinger {
     return null;
   }
 
-  static String? _ringbackPath;
+  static final _tonePaths = <String, String>{};
 
-  static Future<String> _ringbackFile() async {
-    final known = _ringbackPath;
+  /// A tone written once to `<app support>/tones/<name>.wav`, its path kept.
+  static Future<String> _toneFile(String name, Uint8List Function() make) async {
+    final known = _tonePaths[name];
     if (known != null) return known;
-    final f = File('${(await getApplicationSupportDirectory()).path}/tones/ringback.wav');
+    final f = File('${(await getApplicationSupportDirectory()).path}/tones/$name.wav');
     if (!await f.exists()) {
       await f.parent.create(recursive: true);
-      await f.writeAsBytes(_tone(hz: 425, on: 1.0, total: 5.0), flush: true);
+      await f.writeAsBytes(make(), flush: true);
     }
-    return _ringbackPath = f.path;
+    return _tonePaths[name] = f.path;
   }
 
-  static String? _waitingPath;
+  static Future<String> _ringbackFile() => _toneFile('ringback', () => _tone(hz: 425, on: 1.0, total: 5.0));
 
-  static Future<String> _waitingFile() async {
-    final known = _waitingPath;
-    if (known != null) return known;
-    final f = File('${(await getApplicationSupportDirectory()).path}/tones/waiting.wav');
-    if (!await f.exists()) {
-      await f.parent.create(recursive: true);
-      await f.writeAsBytes(_tone(hz: 440, beeps: const [(0.0, 0.2), (0.4, 0.6)], total: 3.0, level: 6400), flush: true);
-    }
-    return _waitingPath = f.path;
-  }
+  static Future<String> _waitingFile() =>
+      _toneFile('waiting', () => _tone(hz: 440, beeps: const [(0.0, 0.2), (0.4, 0.6)], total: 3.0, level: 6400));
 
   /// 16-bit mono PCM at 22.05 kHz: a sine during each of [beeps] (start, end
   /// in seconds), or for the first [on] seconds, then silence to [total].

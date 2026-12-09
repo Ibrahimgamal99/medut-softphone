@@ -76,6 +76,20 @@ internal class Ink(val dark: Boolean) {
 
     /** White on the dark ink, black on the light page, at [alpha] (0–255). */
     fun tint(alpha: Int): Int = (alpha shl 24) or (if (dark) 0xFFFFFF else 0x000000)
+
+    /** An avatar's colours for [title]: the same person, the same colours. */
+    fun avatarFor(title: String): Pair<Int, Int> {
+        var h = 0L
+        for (c in title) h = (h * 31 + c.code) and 0x7fffffffL
+        return avatars[(h % avatars.size).toInt()]
+    }
+}
+
+/** A call's clock since [since] (epoch ms): `04:07`, or `1:02:09` past an hour. */
+internal fun callClock(since: Long): String {
+    val sec = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
+    return if (sec >= 3600) String.format(java.util.Locale.US, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+    else String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60)
 }
 
 /** Two letters for an avatar: first and second name, or a number's last two digits. */
@@ -348,14 +362,14 @@ class CallActivity : Activity() {
         call.visibility = vis(!isIncoming && !keypadOpen)
         keypad.visibility = vis(!isIncoming && keypadOpen)
 
-        val (avBg, avFg) = avatarColors(s.title)
+        val (avBg, avFg) = ink.avatarFor(s.title)
         if (isIncoming) {
             // An arrow, not words; screen readers still hear them.
             inAccount.text = if (s.account.isNotBlank()) "${CallNotifications.INCOMING}  ${s.account}"
             else CallNotifications.INCOMING
             inAccount.contentDescription = if (s.account.isNotBlank()) s.label("incomingOn", "Incoming on") + " " + s.account
             else s.label("incomingCall", "Incoming call")
-            inAvatar.text = initials(s.title)
+            inAvatar.text = initialsOf(s.title)
             inAvatar.background = rings(avBg)
             inAvatar.setTextColor(avFg)
             inName.text = Numbers.ltrNumbers(s.title)
@@ -369,7 +383,7 @@ class CallActivity : Activity() {
         }
 
         account.text = s.account
-        avatar.text = initials(s.title)
+        avatar.text = initialsOf(s.title)
         avatar.background = rings(avBg)
         avatar.setTextColor(avFg)
         name.text = Numbers.ltrNumbers(s.title)
@@ -413,7 +427,7 @@ class CallActivity : Activity() {
             val sName = second["name"] as? String ?: ""
             secondBase = Numbers.ltrNumbers(second["text"] as? String ?: (sName + " · " + s.label("onHold", "On hold")))
             secondStartedAt = (second["startedAt"] as? Number)?.toLong() ?: 0L
-            secondText.text = if (secondStartedAt > 0) "$secondBase · ${clock(secondStartedAt)}" else secondBase
+            secondText.text = if (secondStartedAt > 0) "$secondBase · ${callClock(secondStartedAt)}" else secondBase
             secondSwap.text = second["label"] as? String ?: s.label("swap", "Swap")
             secondAction = second["action"] as? String ?: "swap"
         } else {
@@ -517,7 +531,7 @@ class CallActivity : Activity() {
             sheetWord.setTextColor(fg)
             sheetMos.text = s.mos
             mosYouLabel.text = s.label("youHear", "You hear")
-            mosYou.text = s.mosYou.ifBlank { "—" }
+            mosYou.text = s.mos.ifBlank { "—" }
             mosThemLabel.text = s.label("theyHear", "They hear")
             mosThem.text = s.mosThem.ifBlank { "—" }
             sheetRows.removeAllViews()
@@ -540,20 +554,14 @@ class CallActivity : Activity() {
     private fun updateTimer() {
         if (!::timer.isInitialized) return
         // How long the other call has been on: "Sara · On hold · 01:23".
-        secondText.text = if (secondStartedAt > 0) "$secondBase · ${clock(secondStartedAt)}" else secondBase
+        secondText.text = if (secondStartedAt > 0) "$secondBase · ${callClock(secondStartedAt)}" else secondBase
         val start = snap.startedAt
         if (start <= 0) {
             timer.visibility = View.GONE
             return
         }
         timer.visibility = View.VISIBLE
-        timer.text = clock(start)
-    }
-
-    private fun clock(since: Long): String {
-        val sec = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
-        return if (sec >= 3600) String.format(java.util.Locale.US, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
-        else String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60)
+        timer.text = callClock(start)
     }
 
     // ── Actions ──────────────────────────────────────────────────────────────
@@ -645,12 +653,6 @@ class CallActivity : Activity() {
         2 -> ink.fair
         1 -> ink.poor
         else -> ink.text2
-    }
-
-    private fun avatarColors(title: String): Pair<Int, Int> {
-        var h = 0L
-        for (c in title) h = (h * 31 + c.code) and 0x7fffffffL
-        return ink.avatars[(h % ink.avatars.size).toInt()]
     }
 
     private fun text(sizeSp: Float, weight: Int = 400, color: Int = ink.text, mono: Boolean = false): TextView =
@@ -1287,7 +1289,7 @@ class CallActivity : Activity() {
             "closed" -> s.label("presenceClosed", "Offline / do not disturb")
             else -> s.label("presenceUnknown", "Unknown")
         }
-        val (avBg, avFg) = avatarColors(name.ifBlank { ext })
+        val (avBg, avFg) = ink.avatarFor(name.ifBlank { ext })
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1296,7 +1298,7 @@ class CallActivity : Activity() {
             addView(FrameLayout(this@CallActivity).apply {
                 layoutParams = lp(dp(40), dp(40))
                 addView(text(15f, 700, avFg).apply {
-                    text = initials(name.ifBlank { ext })
+                    text = initialsOf(name.ifBlank { ext })
                     background = oval(avBg)
                 }, FrameLayout.LayoutParams(dp(40), dp(40)))
                 addView(View(this@CallActivity).apply { background = oval(dotColor) },
@@ -1371,7 +1373,6 @@ class CallActivity : Activity() {
         renderKeypad(snap)
     }
 
-    private fun initials(s: String): String = initialsOf(s)
 
     companion object {
         const val EXTRA_ANSWER = "medut_answer"

@@ -321,7 +321,7 @@ final class CallViewController: UIViewController {
     sheetTitle.text = s.label("callQuality", "Call quality")
     sheetPill.set(level: s.qualityLevel, word: s.qualityWord, mos: s.mos)
     mosYouLabel.text = s.label("youHear", "You hear")
-    mosYou.text = s.mosYou.isEmpty ? "—" : s.mosYou
+    mosYou.text = s.mos.isEmpty ? "—" : s.mos
     mosThemLabel.text = s.label("theyHear", "They hear")
     mosThem.text = s.mosThem.isEmpty ? "—" : s.mosThem
     sheetRows.arrangedSubviews.forEach { $0.removeFromSuperview() }

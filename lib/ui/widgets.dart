@@ -383,37 +383,6 @@ class QualityBars extends StatelessWidget {
   }
 }
 
-/// Call detail row: the bars, then MOS / RTT / jitter / loss, each green when
-/// it meets its target and red when it does not.
-class QualityMetricsRow extends StatelessWidget {
-  const QualityMetricsRow({super.key, this.mos, this.rttMs, this.jitterMs, this.lossPct});
-  final double? mos, rttMs, jitterMs, lossPct;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.t;
-    Widget chip(String label, String value, bool ok) => Expanded(
-          child: Column(children: [
-            Text(value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mono(context, size: 14, weight: FontWeight.w600, color: ok ? t.success : t.danger)),
-            const SizedBox(height: 2),
-            Text(label, style: TextStyle(color: t.text2, fontSize: 11)),
-          ]),
-        );
-    String fmt(double? v, String unit, {int digits = 0}) => v == null ? '—' : '${v.toStringAsFixed(digits)}$unit';
-    return Row(children: [
-      QualityBars(mos: mos, rttMs: rttMs, jitterMs: jitterMs, lossPct: lossPct),
-      const SizedBox(width: 16),
-      chip('MOS', mos?.toStringAsFixed(1) ?? '—', mos == null || callQualityLevel(mos: mos) >= 3),
-      chip('RTT', fmt(rttMs, ' ms'), (rttMs ?? 0) < 150),
-      chip('Jitter', fmt(jitterMs, ' ms'), (jitterMs ?? 0) < 20),
-      chip('Loss', fmt(lossPct, '%', digits: 1), (lossPct ?? 0) < 1),
-    ]);
-  }
-}
-
 /// Pocket segmented choice: a tinted track, the chosen segment in the accent.
 class PocketSegments extends StatelessWidget {
   const PocketSegments({super.key, required this.options, required this.labels, required this.value, required this.onChanged, this.track});
@@ -579,4 +548,33 @@ class SettingsBadge extends StatelessWidget {
         child: Text(text.toUpperCase(),
             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: captionSpacing(text, 0.3), color: color)),
       );
+}
+
+/// No network at all: said once, over the tabs, rather than left to a red
+/// status pill. It pushes the content down instead of covering it.
+class OfflineBar extends StatelessWidget {
+  const OfflineBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    return Semantics(
+      liveRegion: true,
+      child: Material(
+        color: t.danger,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            const Icon(Icons.cloud_off, color: Colors.white, size: 16),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text('offlineBanner'.tr(),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }

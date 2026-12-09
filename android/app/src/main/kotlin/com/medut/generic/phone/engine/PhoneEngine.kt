@@ -888,7 +888,7 @@ object PhoneEngine {
 
     /** Under Do not disturb: a favourite or a repeat caller still rings. */
     private fun dndLetsThrough(number: String): Boolean =
-        (config.letFavourites && config.favourites.any { sameNumber(it, number) }) ||
+        (config.letFavourites && config.favourites.any { Numbers.sameNumber(it, number) }) ||
             (config.letRepeat && history.calledRecently(number))
 
     private fun onIncoming(e: MedutEvent.IncomingCall) {
@@ -1773,7 +1773,6 @@ object PhoneEngine {
 
     private fun referUri(cfg: AccountCfg, target: String) = Numbers.referUri(uriFor(cfg, target))
 
-    private fun sameNumber(a: String, b: String) = Numbers.sameNumber(a, b)
 
     private fun notice(text: String) {
         if (mainActivityResumed) NativeBridge.toDart("notice", mapOf("text" to text))
@@ -1903,7 +1902,6 @@ object PhoneEngine {
             "vibrate" to config.vibrate,
             "recording" to f.recording,
             "mos" to (tick?.mos?.let { fmt(it.toFloat(), 1) } ?: ""),
-            "mosYou" to (tick?.mos?.let { fmt(it.toFloat(), 1) } ?: ""),
             "mosThem" to (tick?.mosThem?.let { fmt(it.toFloat(), 1) } ?: ""),
             "encrypted" to f.crypto.isNotEmpty(),
             // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.

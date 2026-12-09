@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../ui/panels.dart';
 import '../core/accounts.dart' show codecNames, kCodecs;
@@ -328,14 +327,7 @@ class SettingsScreen extends ConsumerWidget {
       CallRecord.csvHeader.join(','),
       for (final c in calls) c.toCsv().map(cell).join(','),
     ].join('\n');
-    final name = 'medut-calls-${DateTime.now().millisecondsSinceEpoch}.csv';
-    if (isDesktop) {
-      await saveTextAs(name, csv);
-      return;
-    }
-    final f = File('${(await getTemporaryDirectory()).path}/$name');
-    await f.writeAsString(csv);
-    await Share.shareXFiles([XFile(f.path)]);
+    await shareTextFile('medut-calls-${DateTime.now().millisecondsSinceEpoch}.csv', csv);
   }
 }
 

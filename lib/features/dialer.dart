@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/bidi.dart';
 import '../core/db.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -36,12 +37,6 @@ final dialFill = ValueNotifier<String?>(null);
 /// A key that starts a number when typed on the desktop with no text field
 /// in use: digits (Arabic-Indic too), * # +.
 final dialable = RegExp(r'^[0-9*#+\u0660-\u0669\u06F0-\u06F9]$');
-
-/// Arabic-Indic and Persian digits as 0-9, one for one, so the cursor stays.
-String dialDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
-      final c = m[0]!.codeUnitAt(0);
-      return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
-    });
 
 /// What the keypad holds: numbers only, 0-9 * # + (Arabic-Indic and Persian
 /// digits as 0-9). Letters, spaces, dashes and brackets, typed or pasted,

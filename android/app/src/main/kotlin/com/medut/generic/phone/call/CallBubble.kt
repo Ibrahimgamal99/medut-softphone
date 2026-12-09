@@ -164,9 +164,7 @@ object CallBubble {
         val a = avatar ?: return
         if (shownFor != s.title) {
             shownFor = s.title
-            var h = 0L
-            for (c in s.title) h = (h * 31 + c.code) and 0x7fffffffL
-            val (bg, fg) = ink.avatars[(h % ink.avatars.size).toInt()]
+            val (bg, fg) = ink.avatarFor(s.title)
             a.text = initialsOf(s.title)
             a.setTextColor(fg)
             a.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
@@ -175,7 +173,7 @@ object CallBubble {
         val clock = s.startedAt > 0 && s.phase == "active"
         l.text = when {
             s.held -> s.label("onHold", "On hold")
-            clock -> clock(s.startedAt)
+            clock -> callClock(s.startedAt)
             else -> s.status.ifBlank { s.label("calling", "Calling…") }
         } + if (s.muted) "  ·  ${s.label("muted", "Muted")}" else ""
         l.setTextColor(if (clock && s.link == "ok") ink.good else ink.text)
@@ -188,12 +186,6 @@ object CallBubble {
             render(CallState.latest)
             main.postDelayed(this, 1000)
         }
-    }
-
-    private fun clock(startedAt: Long): String {
-        val sec = ((System.currentTimeMillis() - startedAt) / 1000).coerceAtLeast(0)
-        fun two(v: Long) = v.toString().padStart(2, '0')
-        return if (sec >= 3600) "${sec / 3600}:${two(sec / 60 % 60)}:${two(sec % 60)}" else "${two(sec / 60)}:${two(sec % 60)}"
     }
 
     private fun hide(context: Context) {

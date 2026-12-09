@@ -9,7 +9,7 @@ library;
 
 import 'dart:ui' show TextDirection;
 
-const _lri = '\u2066', _fsi = '\u2068', _pdi = '\u2069';
+const _lri = '\u2066', _pdi = '\u2069';
 
 /// A number: an optional "+" or "(", digits, and the separators numbers are
 /// written with, ending on a digit.
@@ -27,13 +27,6 @@ String ltrNumbers(String text) {
     return _reorderable.hasMatch(run) ? '$_lri$run$_pdi' : run;
   });
 }
-
-/// The whole of [text] left to right, as one piece ("1001 → +20 100 …").
-String ltrIsolate(String text) => text.isEmpty ? text : '$_lri$text$_pdi';
-
-/// [text] as one piece in the direction of its own first letter: a Latin
-/// name stays whole in an Arabic line, the line's separators between pieces.
-String isolate(String text) => text.isEmpty ? text : '$_fsi$text$_pdi';
 
 final _rtlLetter = RegExp(r'[֐-ࣿיִ-﷿ﹰ-﻿]');
 final _letter = RegExp(r'\p{L}', unicode: true);
@@ -53,3 +46,10 @@ TextDirection? directionOf(String text) {
 /// Letter spacing for a caption: none for Arabic script, whose letters are
 /// joined and come apart when spaced.
 double? captionSpacing(String text, double spacing) => _arabic.hasMatch(text) ? null : spacing;
+
+/// Arabic-Indic and Persian digits as 0-9, one for one (so a cursor in the
+/// text stays where it was): the keypad, links, a pasted number.
+String dialDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-\u06F9]'), (m) {
+      final c = m[0]!.codeUnitAt(0);
+      return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
+    });

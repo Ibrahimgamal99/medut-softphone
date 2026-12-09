@@ -17,6 +17,7 @@ import '../core/theme.dart';
 import '../desktop/platform.dart';
 import '../sip/probe.dart';
 import '../sip/sip_service.dart';
+import '../ui/panels.dart';
 import '../ui/widgets.dart';
 import 'account_edit.dart';
 
@@ -430,7 +431,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   Future<void> _setupSheet() async {
-    final pick = await showModalBottomSheet<String>(
+    // The phone's sheet; on a computer, a menu at the button.
+    final pick = await showPickerPanel<String>(
       context: context,
       useSafeArea: true,
       builder: (ctx) => SafeArea(
@@ -477,7 +479,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       ].join(' · ');
 
   Future<void> _moreOptions() async {
-    await showModalBottomSheet<void>(
+    // The phone's sheet; on a computer, a dialog.
+    await showFormPanel<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

@@ -47,13 +47,14 @@ Future<T?> showPickerPanel<T>({
   Offset? at,
 }) {
   if (!isDesktop) {
-    return showModalBottomSheet<T>(
+    // The phone's bottom sheet, as for a form.
+    return showFormPanel<T>(
       context: context,
+      builder: builder,
       isScrollControlled: isScrollControlled,
       showDragHandle: showDragHandle,
       useSafeArea: useSafeArea,
       backgroundColor: backgroundColor,
-      builder: builder,
     );
   }
   final navigator = Navigator.of(context);

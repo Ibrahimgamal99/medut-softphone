@@ -11,6 +11,7 @@ import '../desktop/call_view.dart';
 import '../desktop/desktop_shell.dart';
 import '../desktop/platform.dart';
 import '../sip/native_bridge.dart';
+import '../ui/widgets.dart' show OfflineBar;
 import 'activity.dart';
 import 'call_card.dart';
 import 'chat.dart';
@@ -217,35 +218,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ]),
       ),
       bottomNavigationBar: _BottomNav(tabs: _phoneTabs, current: _tab, onTap: _selectTab, tokens: t),
-    );
-  }
-}
-
-/// No network at all: said once, over the tabs, rather than left to a red
-/// status pill. It pushes the content down instead of covering it.
-class OfflineBar extends StatelessWidget {
-  const OfflineBar({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.t;
-    return Semantics(
-      liveRegion: true,
-      child: Material(
-        color: t.danger,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const Icon(Icons.cloud_off, color: Colors.white, size: 16),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text('offlineBanner'.tr(),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-            ),
-          ]),
-        ),
-      ),
     );
   }
 }

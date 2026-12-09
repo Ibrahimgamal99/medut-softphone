@@ -40,7 +40,7 @@ class CallPreviewActivity : Activity() {
             "startedAt" to now - 83_000, "outgoing" to true, "muted" to false, "held" to false,
             "route" to "earpiece", "bluetooth" to false, "routes" to emptyList<Any>(),
             "ringtone" to "system", "vibrate" to false, "recording" to false,
-            "mos" to "4.3", "mosYou" to "4.3", "mosThem" to "4.2", "encrypted" to true,
+            "mos" to "4.3", "mosThem" to "4.2", "encrypted" to true,
             "qualityLevel" to 3, "qualityWord" to l("qualityGood", "Good"), "quality" to "good",
             "details" to listOf(listOf(l("codec", "Codec"), "Opus 48 kHz"), listOf(l("jitter", "Jitter"), "4 ms")),
             "answered" to true,

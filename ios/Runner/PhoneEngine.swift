@@ -607,7 +607,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       EngineLog.conn("call \(ac.id): no audio for \(Int(Recovery.lostGrace))s, hanging up")
       self.hangup(ac, why: "no audio for \(Int(Recovery.lostGrace))s")
       self.notice(self.config.label("callLost", "The call with {name} dropped: the connection was lost.", ["name": ac.title]))
-      self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: ac.title)
+      self.notifyLost(ac.title, number: ac.number)
     }
     ac.lostCheck = check
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
@@ -1265,8 +1265,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// from links" on it is called at once, or as soon as its account registers
   /// (up to 15 s). False when it belongs in the keypad instead: the setting is
   /// off, no account, a call is up, or nothing to dial.
-  func callFromLink(_ raw: String, fill: @escaping (String) -> Void) -> Bool {
-    if !config.linkOneTap || repo.all().isEmpty || !calls.isEmpty { return false }
+  /// [oneTap]: Call back on a dropped call's notice, a call whatever the setting.
+  func callFromLink(_ raw: String, oneTap: Bool = false, fill: @escaping (String) -> Void) -> Bool {
+    if !(oneTap || config.linkOneTap) || repo.all().isEmpty || !calls.isEmpty { return false }
     // The microphone not (or no longer) allowed: a call would go out silent.
     // The keypad's Call asks for it first.
     if AVAudioSession.sharedInstance().recordPermission != .granted { return false }
@@ -1477,7 +1478,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   /// A pop-up notification; the same [id] replaces the previous one.
-  private func notify(id: String, title: String, body: String, badge: Int? = nil) {
+  private func notify(id: String, title: String, body: String, badge: Int? = nil,
+                      category: String? = nil, info: [String: String] = [:]) {
     let center = UNUserNotificationCenter.current()
     center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
       guard granted else { return }
@@ -1486,7 +1488,32 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       content.body = body
       content.sound = .default
       if let badge = badge { content.badge = NSNumber(value: badge) }
+      if let category = category { content.categoryIdentifier = category }
+      content.userInfo = info
       center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+  }
+
+  /// A dropped call's notice (AppDelegate answers it): a tap fills the
+  /// keypad, Call back calls, as on Android.
+  static let lostCategory = "medut.lost"
+  static let callBackAction = "callBack"
+
+  private func notifyLost(_ who: String, number: String) {
+    let center = UNUserNotificationCenter.current()
+    let category = UNNotificationCategory(
+      identifier: PhoneEngine.lostCategory,
+      actions: [UNNotificationAction(identifier: PhoneEngine.callBackAction,
+                                     title: config.label("callBack", "Call back"), options: [.foreground])],
+      intentIdentifiers: [], options: [])
+    // Added to the categories already there, in the language of the moment.
+    center.getNotificationCategories { [weak self] existing in
+      center.setNotificationCategories(existing.filter { $0.identifier != PhoneEngine.lostCategory }.union([category]))
+      DispatchQueue.main.async {
+        guard let self = self else { return }
+        self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: who,
+                    category: PhoneEngine.lostCategory, info: ["dial": number])
+      }
     }
   }
 
@@ -1608,9 +1635,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       return ["id": r.id, "kind": k, "name": name]
     }
     d["recording"] = f.recording
-    let mosYou = tick?.mos.map { fmt(Float($0), 1) } ?? ""
-    d["mos"] = mosYou
-    d["mosYou"] = mosYou
+    // What you hear: the pill's figure and the sheet's "You hear".
+    d["mos"] = tick?.mos.map { fmt(Float($0), 1) } ?? ""
     d["mosThem"] = tick?.mosThem.map { fmt(Float($0), 1) } ?? ""
     d["encrypted"] = !f.crypto.isEmpty
     d["qualityLevel"] = level
