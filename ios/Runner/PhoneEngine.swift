@@ -310,11 +310,14 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     EngineLog.conn("push \(kind): call_id=\(callId ?? "-") aor=\(aor ?? "-") caller=\(uri ?? "-")")
     prunePushes()
     if kind == "cancel" {
-      // The caller gave up before the INVITE reached us: the ring it named
-      // (by Call-ID; without one, the oldest) is a missed call.
-      let i = pendingPushes.firstIndex { callId != nil && $0.callId == callId } ?? (pendingPushes.isEmpty ? nil : 0)
+      // The caller gave up before the INVITE reached us: the ring it names is
+      // a missed call. A Call-ID no ring has left was answered for already
+      // (its INVITE came): another caller's ring is not this one. Without a
+      // Call-ID, the oldest.
+      let i = callId != nil ? pendingPushes.firstIndex(where: { $0.callId == callId }) : (pendingPushes.isEmpty ? nil : 0)
       if let i = i { recordMissedPush(pendingPushes.remove(at: i), reason: "cancelled") }
-    } else if kind == "call" {
+    } else if kind == "call", callId == nil || !pendingPushes.contains(where: { $0.callId == callId }) {
+      // The same call pushed twice (a retry) is one ring.
       let p = (at: Date(), uri: uri, name: field("caller_name"), aor: aor, callId: callId)
       pendingPushes.append(p)
       armPushDeadline(p.at)
@@ -580,20 +583,34 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       ac.lostCheck = nil
     } else if ac.lostSince == nil {
       ac.lostSince = Date()
-      let check = DispatchWorkItem { [weak self, weak ac] in
-        guard let self = self, let ac = ac else { return }
-        ac.lostCheck = nil
-        guard self.calls.contains(where: { $0 === ac }), ac.phase == .active,
-              let since = ac.lostSince, Date().timeIntervalSince(since) >= Recovery.lostGrace else { return }
-        EngineLog.conn("call \(ac.id): no audio for \(Int(Recovery.lostGrace))s, hanging up")
-        self.hangup(ac, why: "no audio for \(Int(Recovery.lostGrace))s")
-        self.notice(self.config.label("callLost", "The call with {name} dropped: the connection was lost.", ["name": ac.title]))
-        self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: ac.title)
-      }
-      ac.lostCheck = check
-      DispatchQueue.main.asyncAfter(deadline: .now() + Recovery.lostGrace, execute: check)
+      armLostCheck(ac, after: Recovery.lostGrace)
     }
     push()
+  }
+
+  /// Hangs [ac] up once it has been silent, and not on hold, for lostGrace.
+  /// On hold the silence is the hold's: the grace starts again, and runs out
+  /// after the call resumes if audio still doesn't come.
+  private func armLostCheck(_ ac: ActiveCall, after delay: TimeInterval) {
+    let check = DispatchWorkItem { [weak self, weak ac] in
+      guard let self = self, let ac = ac else { return }
+      ac.lostCheck = nil
+      guard self.calls.contains(where: { $0 === ac }), ac.link != "ok" else { return }
+      let now = Date()
+      if ac.phase != .active { ac.lostSince = now }
+      guard let since = ac.lostSince else { return }
+      let silent = now.timeIntervalSince(since)
+      if silent < Recovery.lostGrace {
+        self.armLostCheck(ac, after: Recovery.lostGrace - silent)
+        return
+      }
+      EngineLog.conn("call \(ac.id): no audio for \(Int(Recovery.lostGrace))s, hanging up")
+      self.hangup(ac, why: "no audio for \(Int(Recovery.lostGrace))s")
+      self.notice(self.config.label("callLost", "The call with {name} dropped: the connection was lost.", ["name": ac.title]))
+      self.notify(id: "medut.lost", title: self.config.label("callLostTitle", "Call dropped"), body: ac.title)
+    }
+    ac.lostCheck = check
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
   }
 
   private func runtime(of a: Account?) -> AccountRuntime? {
@@ -1250,6 +1267,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// off, no account, a call is up, or nothing to dial.
   func callFromLink(_ raw: String, fill: @escaping (String) -> Void) -> Bool {
     if !config.linkOneTap || repo.all().isEmpty || !calls.isEmpty { return false }
+    // The microphone not (or no longer) allowed: a call would go out silent.
+    // The keypad's Call asks for it first.
+    if AVAudioSession.sharedInstance().recordPermission != .granted { return false }
     let target = Numbers.linkTarget(raw)
     if target.isEmpty { return false }
     linkWait?.invalidate()

@@ -19,7 +19,18 @@ void main() {
       expect(EngineLog.redact('password=hunter2;user=201'), 'password=***;user=201');
       expect(EngineLog.redact('{"token": "abcdef"}'), '{"token": "***"}');
       expect(EngineLog.redact('Authorization: Bearer abcdefghijkl'), 'Authorization: Bearer ***');
-      expect(EngineLog.redact('pn-prid=eyJhbGciOi.eyJzdWIiOi.sig-nature'), 'pn-prid=<jwt>');
+      expect(EngineLog.redact('eyJhbGciOi.eyJzdWIiOi.sig-nature'), '<jwt>');
+    });
+
+    test("the phone's push token and whole values go", () {
+      expect(
+        EngineLog.redact('Contact: <sip:201@10.0.0.5;transport=tls;pn-provider=fcm;pn-prid=dQw4w9WgXcQ:APA91bH-x_y;pn-param=medut>'),
+        'Contact: <sip:201@10.0.0.5;transport=tls;pn-provider=fcm;pn-prid=***;pn-param=medut>',
+      );
+      expect(EngineLog.redact('<sip:201@pbx;pn-prid=abc123>'), '<sip:201@pbx;pn-prid=***>');
+      expect(EngineLog.redact('password=ab,cd user=201'), 'password=*** user=201');
+      expect(EngineLog.redact('{"password": "two words, and a comma", "user": "201"}'), '{"password": "***", "user": "201"}');
+      expect(EngineLog.redact(r'{"secret":"a\"b"}'), '{"secret":"***"}');
     });
 
     test('an ordinary line is left as it is', () {

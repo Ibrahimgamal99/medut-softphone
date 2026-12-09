@@ -725,16 +725,31 @@ class DesktopEngine {
       ac.lostCheck = null;
     } else if (ac.lostSince == null) {
       ac.lostSince = DateTime.now();
-      ac.lostCheck = Timer(lostGrace, () async {
-        ac.lostCheck = null;
-        if (!calls.contains(ac) || ac.phase != Phase.active || !lostTooLong(ac.lostSince, DateTime.now())) return;
-        EngineLog.conn('call ${ac.id}: no audio for ${lostGrace.inSeconds}s, hanging up');
-        await hangup(ac, why: 'no audio for ${lostGrace.inSeconds}s');
-        _notice(config.label('callLost', 'The call with {name} dropped: the connection was lost.', {'name': ac.title}));
-        hooks.callLost(ac.title, ac.number, config.label('callLostTitle', 'Call dropped'));
-      });
+      _armLostCheck(ac, lostGrace);
     }
     _push();
+  }
+
+  /// Hangs [ac] up once it has been silent, and not on hold, for [lostGrace].
+  /// On hold the silence is the hold's: the grace starts again, and runs out
+  /// after the call resumes if audio still doesn't come.
+  void _armLostCheck(ActiveCall ac, Duration delay) {
+    ac.lostCheck = Timer(delay, () async {
+      ac.lostCheck = null;
+      if (!calls.contains(ac) || ac.link == 'ok') return;
+      final now = DateTime.now();
+      if (ac.phase != Phase.active) ac.lostSince = now;
+      final since = ac.lostSince;
+      if (since == null) return;
+      if (!lostTooLong(since, now)) {
+        _armLostCheck(ac, lostGrace - now.difference(since));
+        return;
+      }
+      EngineLog.conn('call ${ac.id}: no audio for ${lostGrace.inSeconds}s, hanging up');
+      await hangup(ac, why: 'no audio for ${lostGrace.inSeconds}s');
+      _notice(config.label('callLost', 'The call with {name} dropped: the connection was lost.', {'name': ac.title}));
+      hooks.callLost(ac.title, ac.number, config.label('callLostTitle', 'Call dropped'));
+    });
   }
 
   Future<void> _onMessage(AccountRuntime rt, sdk.MessageEvent e) async {
@@ -1094,7 +1109,8 @@ class DesktopEngine {
         if (other != w) await hangup(other, why: 'end & answer');
       }
     }
-    await answer(w);
+    // The caller may have given up while the other call was ending.
+    if (calls.contains(w)) await answer(w);
   }
 
   Future<void> _notifyMissed(String latest) async {
@@ -1266,6 +1282,46 @@ class DesktopEngine {
   }
 
   /// Places a call; an active call is put on hold first ("Add call").
+  Timer? _linkWait;
+  static const _linkWaitFor = Duration(seconds: 15);
+
+  /// Click-to-call (a `tel:` link, `medut tel:…`): with "One-tap calls from
+  /// links" on, calls [target] once the account that would place the call is
+  /// registered, waiting up to 15 s for it (opened at start-up, or while
+  /// reconnecting: a failed account is retried at once). False when it will
+  /// not call (setting off, no account, a call already up): the number goes
+  /// in the keypad instead. A second link replaces the first one's wait; a
+  /// call that comes in meanwhile ends it. As PhoneEngine.callFromLink does.
+  bool callFromLink(String target) {
+    if (!config.linkOneTap || target.isEmpty || calls.isNotEmpty || _accountFor(target, null) == null) return false;
+    _linkWait?.cancel();
+    final since = DateTime.now();
+    void step() {
+      final rt = _accountFor(target, null);
+      if (calls.isNotEmpty || rt == null) {
+        _linkWait = null; // a call came in meanwhile, or the account went
+      } else if (rt.status == 'registered') {
+        _linkWait = null;
+        EngineLog.conn('click-to-call: calling $target');
+        unawaited(dial(target, rt.cfg.id, null).then((c) {
+          if (c == null) NativeBridge.instance.deliver('openRoute', {'route': 'dial:$target'});
+        }));
+      } else if (DateTime.now().difference(since) > _linkWaitFor) {
+        _linkWait = null;
+        EngineLog.conn('click-to-call: not registered after ${_linkWaitFor.inSeconds}s');
+        _notice(config.label('linkNotConnected', 'Not connected yet. The number is in the keypad.'));
+        NativeBridge.instance.deliver('openRoute', {'route': 'dial:$target'});
+      } else {
+        _linkWait = Timer(const Duration(milliseconds: 250), step);
+      }
+    }
+
+    final rt = _accountFor(target, null);
+    if (rt != null && (rt.status == 'failed' || rt.status == 'reconnecting')) unawaited(retryNow(rt.cfg.id));
+    step();
+    return true;
+  }
+
   Future<ActiveCall?> dial(String input, String? accountId, String? name, {bool show = true}) async {
     final rt = _accountFor(input, accountId);
     final acct = rt?.account;

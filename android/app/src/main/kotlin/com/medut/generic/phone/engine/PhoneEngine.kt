@@ -605,21 +605,36 @@ object PhoneEngine {
             ac.lostCheck = null
         } else if (ac.lostSince == null) {
             ac.lostSince = SystemClock.elapsedRealtime()
-            val check = Runnable {
-                ac.lostCheck = null
-                if (!calls.contains(ac) || ac.phase != Phase.ACTIVE) return@Runnable
-                if (!Recovery.lostTooLong(ac.lostSince, SystemClock.elapsedRealtime())) return@Runnable
-                EngineLog.conn("call ${ac.id}: no audio for ${Recovery.LOST_GRACE_MS / 1000}s, hanging up")
-                hangup(ac, "no audio for ${Recovery.LOST_GRACE_MS / 1000}s")
-                val who = ac.title
-                notice(config.label("callLost", "The call with {name} dropped: the connection was lost.", "name" to who))
-                CallNotifications.showCallLost(app, who, ac.number, config.label("callLostTitle", "Call dropped"),
-                    config.label("callBack", "Call back"))
-            }
-            ac.lostCheck = check
-            main.postDelayed(check, Recovery.LOST_GRACE_MS)
+            armLostCheck(ac, Recovery.LOST_GRACE_MS)
         }
         push()
+    }
+
+    /**
+     * Hangs [ac] up once it has been silent, and not on hold, for
+     * LOST_GRACE_MS. On hold the silence is the hold's: the grace starts
+     * again, and runs out after the call resumes if audio still doesn't come.
+     */
+    private fun armLostCheck(ac: ActiveCall, delayMs: Long) {
+        val check = Runnable {
+            ac.lostCheck = null
+            if (!calls.contains(ac) || ac.link == "ok") return@Runnable
+            val now = SystemClock.elapsedRealtime()
+            if (ac.phase != Phase.ACTIVE) ac.lostSince = now
+            val since = ac.lostSince ?: return@Runnable
+            if (!Recovery.lostTooLong(since, now)) {
+                armLostCheck(ac, Recovery.LOST_GRACE_MS - (now - since))
+                return@Runnable
+            }
+            EngineLog.conn("call ${ac.id}: no audio for ${Recovery.LOST_GRACE_MS / 1000}s, hanging up")
+            hangup(ac, "no audio for ${Recovery.LOST_GRACE_MS / 1000}s")
+            val who = ac.title
+            notice(config.label("callLost", "The call with {name} dropped: the connection was lost.", "name" to who))
+            CallNotifications.showCallLost(app, who, ac.number, config.label("callLostTitle", "Call dropped"),
+                config.label("callBack", "Call back"))
+        }
+        ac.lostCheck = check
+        main.postDelayed(check, delayMs)
     }
 
     private fun runtimeOf(a: Account?): AccountRuntime? =
@@ -1537,6 +1552,11 @@ object PhoneEngine {
      */
     fun callFromLink(raw: String, fromText: Boolean, oneTap: Boolean = false): Boolean {
         if (!(oneTap || config.linkOneTap) || repo.all().isEmpty() || calls.isNotEmpty()) return false
+        // The microphone taken away since sign-in: a call would go out silent.
+        // The keypad's Call asks for it first.
+        if (app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
         val target = Numbers.linkTarget(raw, fromText)
         if (target.isEmpty()) return false
         linkWait?.let(main::removeCallbacks)

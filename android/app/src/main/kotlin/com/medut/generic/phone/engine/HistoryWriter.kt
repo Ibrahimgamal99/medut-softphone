@@ -27,12 +27,34 @@ class HistoryWriter(private val context: Context) {
             SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READWRITE).also {
                 // sqflite holds its own connection to the same file.
                 it.rawQuery("PRAGMA busy_timeout = 3000", null).use { c -> c.moveToFirst() }
+                if (it.version == 4) upgradeTo5(it)
                 if (it.version < 5) Log.w(TAG, "medut.db is at schema ${it.version}, expected 5")
                 db = it
             }
         } catch (e: Exception) {
             Log.e(TAG, "open medut.db", e)
             null
+        }
+    }
+
+    /**
+     * Updated, and a call arrives before the app has opened its history: the
+     * app's own upgrade (lib/core/db.dart, repairQuality) would then put the
+     * row written here through a repair meant for the old rows. Do it here
+     * first, the same statements, so the app finds nothing left to upgrade.
+     */
+    private fun upgradeTo5(db: SQLiteDatabase) {
+        db.beginTransaction()
+        try {
+            if (db.version == 4) {
+                REPAIR_V5.forEach(db::execSQL)
+                db.version = 5
+            }
+            db.setTransactionSuccessful()
+        } catch (e: Exception) {
+            Log.e(TAG, "upgrade medut.db", e)
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -88,5 +110,17 @@ class HistoryWriter(private val context: Context) {
 
     private companion object {
         const val TAG = "MedutHistory"
+
+        /** lib/core/db.dart repairQuality, statement for statement. */
+        val REPAIR_V5 = listOf(
+            "UPDATE calls SET mos = mos_rx, mos_rx = mos, mos_min = NULL",
+            "UPDATE calls SET rtt = NULL WHERE rtt = 0",
+            "UPDATE calls SET jitter = NULL, loss = NULL WHERE jitter = 0 AND IFNULL(loss, 0) = 0",
+            "UPDATE calls SET mos = NULL WHERE rtt IS NULL AND jitter IS NULL AND ROUND(mos, 2) IN (4.41, 4.43)",
+            "UPDATE calls SET mos_rx = NULL WHERE rtt IS NULL AND ROUND(mos_rx, 2) IN (4.41, 4.43)",
+            "UPDATE calls SET mos = NULL, mos_rx = NULL, rtt = NULL, jitter = NULL, loss = NULL, " +
+                "packets_lost = NULL, codec = '', ice = '', remote_media = '', encryption = '' " +
+                "WHERE IFNULL(remote_media, '') IN ('', '?')",
+        )
     }
 }

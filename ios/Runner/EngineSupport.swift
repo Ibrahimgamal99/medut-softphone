@@ -319,8 +319,39 @@ final class HistoryWriter {
     }
     // sqflite holds its own connection to the same file.
     sqlite3_busy_timeout(handle, 3000)
+    if userVersion(handle) == 4 { upgradeTo5(handle) }
     db = handle
     return handle
+  }
+
+  private func userVersion(_ db: OpaquePointer?) -> Int {
+    var stmt: OpaquePointer?
+    defer { sqlite3_finalize(stmt) }
+    guard sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK,
+          sqlite3_step(stmt) == SQLITE_ROW else { return -1 }
+    return Int(sqlite3_column_int(stmt, 0))
+  }
+
+  /// Updated, and a call arrives before the app has opened its history: the
+  /// app's own upgrade (lib/core/db.dart, repairQuality) would then put the
+  /// row written here through a repair meant for the old rows. Do it here
+  /// first, the same statements, so the app finds nothing left to upgrade.
+  private func upgradeTo5(_ db: OpaquePointer?) {
+    let sql = """
+      BEGIN IMMEDIATE;
+      UPDATE calls SET mos = mos_rx, mos_rx = mos, mos_min = NULL;
+      UPDATE calls SET rtt = NULL WHERE rtt = 0;
+      UPDATE calls SET jitter = NULL, loss = NULL WHERE jitter = 0 AND IFNULL(loss, 0) = 0;
+      UPDATE calls SET mos = NULL WHERE rtt IS NULL AND jitter IS NULL AND ROUND(mos, 2) IN (4.41, 4.43);
+      UPDATE calls SET mos_rx = NULL WHERE rtt IS NULL AND ROUND(mos_rx, 2) IN (4.41, 4.43);
+      UPDATE calls SET mos = NULL, mos_rx = NULL, rtt = NULL, jitter = NULL, loss = NULL, packets_lost = NULL, codec = '', ice = '', remote_media = '', encryption = '' WHERE IFNULL(remote_media, '') IN ('', '?');
+      PRAGMA user_version = 5;
+      COMMIT;
+      """
+    if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK {
+      NSLog("Medut: upgrade medut.db failed")
+      sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+    }
   }
 
   /// Inserts [row] (column → Int, Double, String or nil) into [table].
@@ -852,7 +883,10 @@ enum EngineLog {
 
   /// Each keeps the name visible (that an Authorization header was there helps), never the value.
   private static let redactions: [(NSRegularExpression, String)] = [
-    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key)("?\s*[:=]\s*"?)([^\s",;})]+)"#, "$1$2***"),
+    // A quoted value to its closing quote, commas and spaces too; a bare one
+    // to a space, ; or >. pn-prid is the phone's push token, in every REGISTER.
+    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*""#, "$1$2\"***\""),
+    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)"#, "$1$2***"),
     (#"(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]{8,}"#, "$1 ***"),
     (#"(response|nonce|cnonce|opaque)="([^"]*)""#, "$1=\"***\""),
     (#"eyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]+"#, "<jwt>"),

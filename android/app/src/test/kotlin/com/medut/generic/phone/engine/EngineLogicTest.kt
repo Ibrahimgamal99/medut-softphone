@@ -301,6 +301,11 @@ class EngineLogicTest {
         assertFalse(out.contains("d41d8cd98f00"))
         assertFalse(out.contains("abc123"))
         assertEquals("password=***;user=201", EngineLog.redact("password=hunter2;user=201"))
+        assertEquals("<sip:201@pbx;pn-provider=fcm;pn-prid=***;pn-param=medut>",
+            EngineLog.redact("<sip:201@pbx;pn-provider=fcm;pn-prid=dQw4w9WgXcQ:APA91bH-x_y;pn-param=medut>"))
+        assertEquals("password=*** user=201", EngineLog.redact("password=ab,cd user=201"))
+        assertEquals("{\"password\": \"***\", \"user\": \"201\"}",
+            EngineLog.redact("{\"password\": \"two words, and a comma\", \"user\": \"201\"}"))
         assertEquals("Authorization: Bearer ***", EngineLog.redact("Authorization: Bearer abcdefghijkl"))
         assertEquals("Office: registered", EngineLog.redact("Office: registered"))
     }
