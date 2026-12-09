@@ -283,10 +283,8 @@ object CallNotifications {
     fun showCallLost(context: Context, who: String, number: String, title: String, callBack: String) {
         val back = PendingIntent.getActivity(
             context, 33,
-            Intent(context, com.medut.generic.phone.DialLinkActivity::class.java)
-                .setAction(Intent.ACTION_CALL)
-                .setData(android.net.Uri.fromParts("tel", number, null))
-                .putExtra(com.medut.generic.phone.DialLinkActivity.EXTRA_CALL_BACK, true)
+            Intent(Intent.ACTION_CALL, android.net.Uri.fromParts("tel", number, null))
+                .setComponent(android.content.ComponentName(context.packageName, com.medut.generic.phone.DialLinkActivity.CALL_BACK))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             flags(),
         )

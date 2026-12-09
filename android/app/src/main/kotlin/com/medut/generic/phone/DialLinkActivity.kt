@@ -24,8 +24,10 @@ class DialLinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val (raw, fromText) = read(intent)
-        // Call back on a dropped call's notification: always a call.
-        val callBack = intent?.getBooleanExtra(EXTRA_CALL_BACK, false) == true
+        // Call back on a dropped call's notification: always a call. Only
+        // Medut can open that alias (it is not exported); an extra or an
+        // action any app could send would let it place calls through Medut.
+        val callBack = intent?.component?.className == CALL_BACK
         if (callBack) com.medut.generic.phone.call.CallNotifications.cancelLost(this)
         val called = runCatching { PhoneEngine.callFromLink(raw, fromText, oneTap = callBack) }.getOrDefault(false)
         if (!called) {
@@ -47,6 +49,7 @@ class DialLinkActivity : Activity() {
     companion object {
         /** A selection can be a whole page; the number is near the start or not worth finding. */
         private const val MAX_TEXT = 500
-        const val EXTRA_CALL_BACK = "medut_call_back"
+        /** The alias the dropped-call notification opens (AndroidManifest.xml). */
+        const val CALL_BACK = "com.medut.generic.phone.CallBackActivity"
     }
 }

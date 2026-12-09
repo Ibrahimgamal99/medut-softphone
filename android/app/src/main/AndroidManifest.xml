@@ -76,7 +76,6 @@
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.VIEW"/>
                 <action android:name="android.intent.action.DIAL"/>
-                <action android:name="android.intent.action.CALL"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="tel"/>
@@ -87,6 +86,27 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+
+        <!-- CALL places a call, so, as with Android's own, only an app allowed
+             to place calls (CALL_PHONE) may send it. -->
+        <activity-alias
+            android:name=".CallLinkActivity"
+            android:targetActivity=".DialLinkActivity"
+            android:exported="true"
+            android:permission="android.permission.CALL_PHONE">
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.CALL"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="tel"/>
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Call back on a dropped call's notification: Medut's own way in,
+             closed to other apps, so it calls whatever the link setting. -->
+        <activity-alias
+            android:name=".CallBackActivity"
+            android:targetActivity=".DialLinkActivity"
+            android:exported="false"/>
 
         <!-- Native ringing + in-call screen, Transfer and Add call. Draws with
              plain Views in one frame, no Flutter at all. showWhenLocked/turnScreenOn
