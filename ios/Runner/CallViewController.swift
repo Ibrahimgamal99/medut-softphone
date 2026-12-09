@@ -348,13 +348,13 @@ final class CallViewController: UIViewController {
   /// line; one under the other as soon as one wouldn't.
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    fitAvatar()
     let width = waitingChoices.bounds.width
     guard width > 0 else { return }
     let share = (width - waitingChoices.spacing * 2) / 3
     let fits = [waitingDecline, waitingEnd, waitingHold].allSatisfy { $0.intrinsicContentSize.width <= share }
     let axis: NSLayoutConstraint.Axis = fits ? .horizontal : .vertical
     if waitingChoices.axis != axis { waitingChoices.axis = axis }
-    fitAvatar()
   }
 
   /// The avatar steps aside for the call-waiting card (avatarForWaiting) and
