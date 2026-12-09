@@ -19,6 +19,10 @@ final _number = RegExp(r'[+(*#]?\d[\d\s().\-*#]*[\d*#]|[+*#]\d');
 /// plain digits already read left to right.
 final _reorderable = RegExp(r'[+*#]\d|\d[*#]|\d[\s().\-]+\d');
 
+/// [text] kept left to right as one piece, whatever is around it: a label
+/// with its codes ("DND *78 / *79"), which [ltrNumbers] would split.
+String ltrIsolate(String text) => '$_lri$text$_pdi';
+
 /// [text] with each phone number in it kept left to right.
 String ltrNumbers(String text) {
   if (!_reorderable.hasMatch(text)) return text;

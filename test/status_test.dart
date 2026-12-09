@@ -27,6 +27,14 @@ class _FakeSip extends SipService {
 const _pbx = SipAccountConfig(id: 'a1', name: 'Office', user: '201', domain: 'pbx.example.com');
 
 void main() {
+  test('the status codes summary keeps its codes left to right (Arabic read *45 as 45*)', () {
+    const a = SipAccountConfig(id: 'a', name: '', user: '100', domain: 'pbx');
+    final s = codesSummary(a);
+    // "DND" stays with its codes: one piece, not each code on its own.
+    expect(s, startsWith('FreePBX / Issabel · \u2066DND *78 / *79\u2069 · '));
+    expect(s, endsWith(' \u2066*45\u2069'));
+  });
+
   late AccountStore store;
   late AppSettings settings;
   late _FakeSip sip;

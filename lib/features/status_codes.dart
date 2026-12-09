@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/accounts.dart';
+import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../ui/widgets.dart';
@@ -52,12 +53,14 @@ class StatusCodesScreen extends ConsumerWidget {
   }
 }
 
-/// `FreePBX / Issabel · DND *78 / *79 · queue *45` for an account.
+/// `FreePBX / Issabel · DND *78 / *79 · queue *45` for an account. In
+/// Arabic "*45" would read "45*": "DND *78 / *79" and the queue codes are
+/// each kept left to right, as one piece.
 String codesSummary(SipAccountConfig a) {
   String pair(String on, String off) =>
       on.isEmpty && off.isEmpty ? '—' : (on == off ? on : '${on.isEmpty ? '—' : on} / ${off.isEmpty ? '—' : off}');
-  return '${pbxName(a.pbx)} · DND ${pair(a.code('dndOn'), a.code('dndOff'))}'
-      ' · ${'queueShort'.tr()} ${pair(a.code('queueLogin'), a.code('queueLogout'))}';
+  return '${pbxName(a.pbx)} · ${ltrIsolate('DND ${pair(a.code('dndOn'), a.code('dndOff'))}')}'
+      ' · ${'queueShort'.tr()} ${ltrIsolate(pair(a.code('queueLogin'), a.code('queueLogout')))}';
 }
 
 /// PBX names for the presets in [kPbxPresets].
