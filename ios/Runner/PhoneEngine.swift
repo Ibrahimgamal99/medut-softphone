@@ -1636,9 +1636,11 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       return ["id": r.id, "kind": k, "name": name]
     }
     d["recording"] = f.recording
-    // What you hear: the pill's figure and the sheet's "You hear".
-    d["mos"] = tick?.mos.map { fmt(Float($0), 1) } ?? ""
-    d["mosThem"] = tick?.mosThem.map { fmt(Float($0), 1) } ?? ""
+    // What you hear: the pill's figure and the sheet's "You hear". No audio:
+    // the last scores are from before it went ("Poor 4.4"), so none.
+    let heard = f.link == "ok"
+    d["mos"] = heard ? tick?.mos.map { fmt(Float($0), 1) } ?? "" : ""
+    d["mosThem"] = heard ? tick?.mosThem.map { fmt(Float($0), 1) } ?? "" : ""
     d["encrypted"] = !f.crypto.isEmpty
     d["qualityLevel"] = level
     d["qualityWord"] = l.showCallQuality && f.phase == .active ? l.label(Quality.wordKey(level), Quality.wordFallback(level)) : ""

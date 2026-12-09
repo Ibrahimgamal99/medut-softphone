@@ -1902,8 +1902,9 @@ object PhoneEngine {
             "ringtone" to config.ringtone,
             "vibrate" to config.vibrate,
             "recording" to f.recording,
-            "mos" to (tick?.mos?.let { fmt(it.toFloat(), 1) } ?: ""),
-            "mosThem" to (tick?.mosThem?.let { fmt(it.toFloat(), 1) } ?: ""),
+            // No audio: the last scores are from before it went ("Poor 4.4"), so none.
+            "mos" to (tick?.mos?.takeIf { f.link == "ok" }?.let { fmt(it.toFloat(), 1) } ?: ""),
+            "mosThem" to (tick?.mosThem?.takeIf { f.link == "ok" }?.let { fmt(it.toFloat(), 1) } ?: ""),
             "encrypted" to f.crypto.isNotEmpty(),
             // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.
             "qualityLevel" to level,

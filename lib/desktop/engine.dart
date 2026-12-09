@@ -1586,8 +1586,9 @@ class DesktopEngine {
       'muted': f.muted,
       'held': f.phase == Phase.held,
       'recording': f.recording,
-      'mos': tick?.mos == null ? '' : _fmt(tick!.mos!, 1),
-      'mosThem': tick?.mosThem == null ? '' : _fmt(tick!.mosThem!, 1),
+      // No audio: the last scores are from before it went ("Poor 4.4"), so none.
+      'mos': tick?.mos == null || f.link != 'ok' ? '' : _fmt(tick!.mos!, 1),
+      'mosThem': tick?.mosThem == null || f.link != 'ok' ? '' : _fmt(tick!.mosThem!, 1),
       'encrypted': f.crypto.isNotEmpty,
       // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.
       'qualityLevel': level,
