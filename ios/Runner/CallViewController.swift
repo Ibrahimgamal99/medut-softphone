@@ -921,7 +921,8 @@ final class CallViewController: UIViewController {
     k.textAlignment = .natural
     let v = UILabel()
     v.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    v.textColor = Ink.text
+    // A third cell "1": the figure is past its target, so it reads in the poor colour.
+    v.textColor = row.count > 2 && row[2] == "1" ? Ink.poor : Ink.text
     v.text = row.count > 1 ? row[1] : ""
     v.textAlignment = .right
     let s = UIStackView(arrangedSubviews: [k, v])

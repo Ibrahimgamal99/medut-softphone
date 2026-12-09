@@ -925,14 +925,14 @@ class _QualityFigures extends StatelessWidget {
     }
 
     Widget net(String label, double? v, double target, String Function(double) fmt) =>
-        _Tile(label: label, value: v == null ? '—' : fmt(v), color: v != null && v >= target ? t.danger : null);
+        _Tile(label: label, value: v == null ? '—' : fmt(v), color: v != null && v > target ? t.danger : null);
 
     final tiles = [
       mos('youHeard'.tr(), c.mos),
       mos('theyHeard'.tr(), c.mosRx),
-      net('qJitter'.tr(), c.jitterMs, 20, (v) => '${v.round()} ms'),
-      net('qLoss'.tr(), c.lossPct, 1, (v) => '${v.toStringAsFixed(1)} %'),
-      net('qRtt'.tr(), c.rttMs, 150, (v) => '${v.round()} ms'),
+      net('qJitter'.tr(), c.jitterMs, qosJitterTargetMs, (v) => '${v.round()} ms'),
+      net('qLoss'.tr(), c.lossPct, qosLossTargetPct, (v) => '${v.toStringAsFixed(1)} %'),
+      net('qRtt'.tr(), c.rttMs, qosRttTargetMs, (v) => '${v.round()} ms'),
       _Tile(label: 'qCodec'.tr(), value: c.codec.isEmpty ? '—' : c.codec),
     ];
     return Column(spacing: 6, children: [

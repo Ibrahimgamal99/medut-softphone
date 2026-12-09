@@ -20,11 +20,77 @@ class EngineLogicTest {
         // Clean counters alone are not evidence of excellent.
         assertEquals(3, Quality.level(null, 40.0, 5.0, 0.0))
         // A good MOS on a network missing a target twice over is poor.
-        assertEquals(1, Quality.level(4.4, 320.0, 5.0, 0.0))
-        assertEquals(2, Quality.level(4.4, 160.0, 5.0, 0.0))
+        assertEquals(1, Quality.level(4.4, 620.0, 5.0, 0.0))
+        assertEquals(2, Quality.level(4.4, 350.0, 5.0, 0.0))
         assertEquals(2, Quality.level(3.2, null, null, null))
+        // A figure misses only above its target: 300 ms, 30 ms, 1 %.
+        assertEquals(4, Quality.level(4.4, 300.0, 30.0, 1.0))
+        assertEquals(2, Quality.level(4.4, 40.0, 31.0, 0.0))
         assertEquals("signalChecking", Quality.wordKey(0))
         assertEquals("signalExcellent", Quality.wordKey(4))
+    }
+
+    private fun tick(
+        packets: Long = 500, mosRx: Float = 4.3f, mosTx: Float = 4.2f, jitter: Float = 4f, txJitter: Float = 3f,
+        loss: Float = 0.2f, lossTx: Float = 0.1f, lost: Long = 1, rtt: Float = 60f, fec: Long = 0, plc: Long = 0,
+    ) = Tick.of(packets, mosRx, mosTx, jitter, txJitter, loss, lossTx, lost, rtt, fec, plc)
+
+    @Test
+    fun ticksMeasureOnlyOnceAudioAndRtcpFiguresExist() {
+        val none = tick(packets = 0, mosRx = 4.41f, mosTx = 4.41f, jitter = 0f, txJitter = 0f, loss = 0f, lossTx = 0f, lost = 0, rtt = 0f)
+        assertFalse(none.audio)
+        assertEquals(listOf(null, null, null, null, null), listOf(none.mos, none.mosThem, none.jitterMs, none.lossPct, none.rttMs))
+        assertEquals(0, none.level)
+        // Audio before the first RTCP figures is not a flawless call.
+        val early = tick(mosRx = 4.43f, mosTx = 4.43f, jitter = 0f, txJitter = 0f, loss = 0f, lossTx = 0f, lost = 0, rtt = 0f)
+        assertTrue(early.audio)
+        assertEquals(listOf(null, null, null, null), listOf(early.mos, early.mosThem, early.jitterMs, early.rttMs))
+        // You hear the receive MOS, they hear the send MOS.
+        val t = tick()
+        assertEquals(4.3, t.mos!!, 1e-6)
+        assertEquals(4.2, t.mosThem!!, 1e-6)
+        assertEquals(60.0, t.rttMs!!, 1e-6)
+        // Loss Opus FEC rebuilt is not heard.
+        assertEquals(1.0, tick(loss = 4f, fec = 3, plc = 1).audibleLossPct!!, 1e-6)
+        assertEquals(4.0, tick(loss = 4f).audibleLossPct!!, 1e-6)
+    }
+
+    @Test
+    fun historyAveragesMeasuredTalkTimeTicksOnly() {
+        val f = CallFigures()
+        f.add(tick(packets = 0, mosRx = 4.41f, jitter = 0f, loss = 0f, lost = 0, rtt = 0f), talking = false)
+        f.add(tick(mosRx = 4.43f, jitter = 0f, loss = 0f, lost = 0, rtt = 0f), talking = true)
+        f.add(tick(mosRx = 4.2f, jitter = 6f, rtt = 50f), talking = true)
+        f.add(tick(mosRx = 4.0f, jitter = 10f, rtt = 70f), talking = true)
+        f.add(tick(mosRx = 1.5f, jitter = 200f, rtt = 900f), talking = false)
+        assertEquals(4.1, f.mos!!, 1e-6)
+        assertEquals(4.0, f.mosMin!!, 1e-6)
+        assertEquals(8.0, f.jitterMs!!, 1e-6)
+        assertEquals(60.0, f.rttMs!!, 1e-6)
+        assertEquals(4.2, f.mosThem!!, 1e-6)
+        assertTrue(f.audio)
+
+        val missed = CallFigures()
+        missed.add(tick(packets = 0, mosRx = 4.41f, mosTx = 4.41f, jitter = 0f, txJitter = 0f, loss = 0f, lossTx = 0f, lost = 0, rtt = 0f), talking = true)
+        assertFalse(missed.audio)
+        assertNull(missed.mos)
+        assertNull(missed.jitterMs)
+        assertNull(missed.rttMs)
+        assertNull(missed.mosThem)
+    }
+
+    @Test
+    fun linkIsWeakAfterTwoBadTicksInARow() {
+        val f = CallFigures()
+        f.add(tick(mosRx = 3.2f), talking = true)
+        assertFalse(f.weak)
+        f.add(tick(jitter = 60f), talking = true)
+        assertTrue(f.weak)
+        f.add(tick(), talking = true)
+        assertFalse(f.weak)
+        f.add(tick(rtt = 450f), talking = true)
+        f.add(tick(loss = 4f, fec = 3, plc = 1), talking = true) // 1 % heard: not bad
+        assertFalse(f.weak)
     }
 
     @Test

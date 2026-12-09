@@ -390,8 +390,28 @@ final class HistoryWriter {
   }
 }
 
-/// Call quality grade 0–4 (lib/sip/quality.dart and Quality.kt: keep the three the same).
+/// Call quality: the grade, the weak-link rule, and the figures a call keeps
+/// for its history (lib/sip/quality.dart and Quality.kt: keep the three the same).
+///
+/// Targets are the usual VoIP ones (ITU-T G.114 / Cisco): round trip up to
+/// 300 ms (G.114's 150 ms is one way), jitter up to 30 ms, loss up to 1 %.
+/// A figure misses only when it is above its target.
 enum Quality {
+  static let rttTargetMs = 300.0
+  static let jitterTargetMs = 30.0
+  static let lossTargetPct = 1.0
+
+  /// Where a call sounds bad: MOS under 3.6 (E-model R < 70), or one figure in
+  /// the poor band on its own, for `weakAfterBadTicks` ticks in a row.
+  static let weakMosBelow = 3.6
+  static let weakLossPct = 3.0
+  static let weakJitterMs = 50.0
+  static let weakRttMs = 400.0
+  static let weakAfterBadTicks = 2
+
+  /// Grade 0–4: 4 excellent · 3 good · 2 fair · 1 poor · 0 checking (nothing
+  /// measured yet). Missing a target counts once, missing it twice over counts
+  /// twice; a figure not measured is skipped, never a pass.
   static func level(mos: Double?, rtt: Double?, jitter: Double?, loss: Double?) -> Int {
     var byMos: Int?
     if let m = mos, m > 0 { byMos = m >= 4.3 ? 4 : m >= 3.6 ? 3 : m >= 3.1 ? 2 : 1 }
@@ -400,11 +420,11 @@ enum Quality {
     func judge(_ v: Double?, _ target: Double) {
       guard let v = v else { return }
       measured += 1
-      if v >= target * 2 { misses += 2 } else if v >= target { misses += 1 }
+      if v > target * 2 { misses += 2 } else if v > target { misses += 1 }
     }
-    judge(rtt, 150)
-    judge(jitter, 20)
-    judge(loss, 1)
+    judge(rtt, rttTargetMs)
+    judge(jitter, jitterTargetMs)
+    judge(loss, lossTargetPct)
     let byNetwork: Int? = measured == 0 ? nil : (misses == 0 ? 4 : misses == 1 ? 2 : 1)
     // Excellent needs a MOS: clean counters alone are not evidence of one.
     guard let mosGrade = byMos else { return byNetwork.map { min($0, 3) } ?? 0 }
@@ -419,6 +439,105 @@ enum Quality {
   static func wordFallback(_ level: Int) -> String {
     ["Checking…", "Poor", "Fair", "Good", "Excellent"][max(0, min(4, level))]
   }
+}
+
+/// One stats tick, reduced to what it measured: a figure is nil until there is
+/// something behind it. The SDK scores a stream from zeros until its first RTCP
+/// figures exist, which reads as a flawless MOS 4.4 with 0 ms jitter, so this
+/// side's figures count only once audio has arrived and one of them has moved
+/// off zero. Round trip needs the other side's receiver report: 0 is "not
+/// measured", never "no delay".
+struct Tick {
+  /// What this phone hears (receive-path listening MOS).
+  let mos: Double?
+  /// What the other side hears (send-path listening MOS).
+  let mosThem: Double?
+  let jitterMs: Double?
+  /// Receive-side loss over the last window.
+  let lossPct: Double?
+  /// `lossPct` less the share of lost frames Opus FEC rebuilt: what is heard.
+  let audibleLossPct: Double?
+  let rttMs: Double?
+  /// Audio from the other side has arrived.
+  let audio: Bool
+
+  var level: Int { Quality.level(mos: mos, rtt: rttMs, jitter: jitterMs, loss: audibleLossPct) }
+
+  /// In the poor band: one tick toward the weak-link warning.
+  var bad: Bool {
+    (mos.map { $0 < Quality.weakMosBelow } ?? false)
+      || (audibleLossPct.map { $0 > Quality.weakLossPct } ?? false)
+      || (jitterMs.map { $0 > Quality.weakJitterMs } ?? false)
+      || (rttMs.map { $0 > Quality.weakRttMs } ?? false)
+  }
+
+  init(mos: Double?, mosThem: Double?, jitterMs: Double?, lossPct: Double?, audibleLossPct: Double?,
+       rttMs: Double?, audio: Bool) {
+    self.mos = mos
+    self.mosThem = mosThem
+    self.jitterMs = jitterMs
+    self.lossPct = lossPct
+    self.audibleLossPct = audibleLossPct
+    self.rttMs = rttMs
+    self.audio = audio
+  }
+
+  init(_ s: MediaStats) {
+    let audio = s.packetsReceived > 0
+    let heard = audio && s.mosLQRx > 0
+      && (s.jitterMs > 0 || s.rttMs > 0 || s.lossPctRx > 0 || s.packetsLostRx > 0)
+    // The other side's receiver report is what moves these.
+    let theirReport = s.mosLQ > 0 && (s.rttMs > 0 || s.txJitterMs > 0 || s.lossPct > 0)
+    let loss = heard ? Double(s.lossPctRx) : nil
+    let gaps = Double(s.fecRecovered) + Double(s.plcConcealed)
+    self.init(
+      mos: heard ? Double(s.mosLQRx) : nil,
+      mosThem: theirReport ? Double(s.mosLQ) : nil,
+      jitterMs: heard ? Double(s.jitterMs) : nil,
+      lossPct: loss,
+      audibleLossPct: loss.map { gaps == 0 ? $0 : $0 * Double(s.plcConcealed) / gaps },
+      rttMs: s.rttMs > 0 ? Double(s.rttMs) : nil,
+      audio: audio)
+  }
+}
+
+/// A call's quality from its ticks: the latest one for the live grade, the
+/// weak-link run, and the talk-time averages the history keeps. Only ticks
+/// while talking count toward the averages and the weak link.
+final class CallFigures {
+  private(set) var last: Tick?
+  /// Audio has arrived at some point: the call had a media path.
+  private(set) var audio = false
+  private var badRun = 0
+  private var mosSum = 0.0, mosN = 0, mosLow = 0.0
+  private var jitterSum = 0.0, lossSum = 0.0
+  private var rttSum = 0.0, rttN = 0
+  private var themSum = 0.0, themN = 0
+
+  func add(_ t: Tick, talking: Bool) {
+    last = t
+    if t.audio { audio = true }
+    guard talking else { return }
+    badRun = t.bad ? badRun + 1 : 0
+    if let m = t.mos {
+      mosSum += m
+      mosLow = mosN == 0 ? m : min(mosLow, m)
+      mosN += 1
+      jitterSum += t.jitterMs ?? 0
+      lossSum += t.lossPct ?? 0
+    }
+    if let r = t.rttMs { rttSum += r; rttN += 1 }
+    if let m = t.mosThem { themSum += m; themN += 1 }
+  }
+
+  /// Bad ticks in a row: the link is weak even with no SDK event saying so.
+  var weak: Bool { badRun >= Quality.weakAfterBadTicks }
+  var mos: Double? { mosN > 0 ? mosSum / Double(mosN) : nil }
+  var mosMin: Double? { mosN > 0 ? mosLow : nil }
+  var mosThem: Double? { themN > 0 ? themSum / Double(themN) : nil }
+  var jitterMs: Double? { mosN > 0 ? jitterSum / Double(mosN) : nil }
+  var lossPct: Double? { mosN > 0 ? lossSum / Double(mosN) : nil }
+  var rttMs: Double? { rttN > 0 ? rttSum / Double(rttN) : nil }
 }
 
 /// Numbers and SIP addresses, written the way lib/sip/sip_service.dart does.

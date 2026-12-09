@@ -115,11 +115,14 @@ class ActiveCall(
     /** This phone hung up / declined (vs the other side or the network). */
     var endedLocally = false
 
-    // Running sums for the call's average network figures (history grade).
-    var rttSum = 0.0
-    var jitterSum = 0.0
-    var lossSum = 0.0
-    var samples = 0
+    /** What the stats ticks measured: the live grade, the weak-link run, the history's averages. */
+    val figures = CallFigures()
+
+    /** The latest tick with audio in it: codec, network path and media address for the history. */
+    var media: MediaStats? = null
+
+    /** [link], or "weak" when the figures have been in the poor band for a while. */
+    val linkNow: String get() = if (link == "ok" && figures.weak) "weak" else link
     var autoAnswer: Runnable? = null
 
     /** On the consult call of an attended transfer: the held call to hand over. */
@@ -527,13 +530,14 @@ object PhoneEngine {
             is MedutEvent.CallStateChanged -> onCallState(e)
             is MedutEvent.MediaStatsUpdate -> {
                 val ac = e.call?.let(::find) ?: return
-                ac.stats = e.stats
-                if (ac.phase == Phase.ACTIVE || ac.phase == Phase.HELD) {
-                    ac.rttSum += e.stats.rttMs
-                    ac.jitterSum += e.stats.jitterMs
-                    ac.lossSum += e.stats.lossPctRx
-                    ac.samples++
-                }
+                val s = e.stats
+                ac.stats = s
+                val tick = Tick.of(
+                    s.packetsReceived, s.mosLqRx, s.mosLq, s.jitterMs, s.txJitterMs,
+                    s.lossPctRx, s.lossPct, s.packetsLostRx, s.rttMs, s.fecRecovered, s.plcConcealed,
+                )
+                if (tick.audio) ac.media = s
+                ac.figures.add(tick, talking = ac.phase == Phase.ACTIVE)
                 push()
             }
             is MedutEvent.SdpNegotiation -> e.call?.let(::find)?.let { it.crypto = e.negotiatedCrypto ?: "" }
@@ -1046,7 +1050,10 @@ object PhoneEngine {
         } else {
             if (failed && !answered) "failed" else "answered"
         }
-        val s = ac.stats
+        // Figures only from ticks that measured something, the media path only
+        // if audio ever arrived: a call that never connected keeps none.
+        val q = ac.figures
+        val m = ac.media
         val info = ac.info
         val now = System.currentTimeMillis()
         val sipCode = info?.sipStatus?.takeIf { it > 0 }
@@ -1063,20 +1070,25 @@ object PhoneEngine {
             if (answered) put("answered_at", ac.answeredAt)
             put("ended_at", now)
             put("duration", if (answered) ((now - ac.answeredAt) / 1000).toInt() else 0)
-            if (s != null) {
-                put("mos", (if (s.mosLqAvg > 0) s.mosLqAvg else s.mosLq).toDouble())
-                if (s.mosLqMin > 0) put("mos_min", s.mosLqMin.toDouble())
-                if (s.mosLqRx > 0) put("mos_rx", s.mosLqRx.toDouble())
-                put("packets_lost", s.packetsLostRx)
-                put("codec", s.codecName)
-                put("ice", "${s.iceLocalType.name.lowercase(Locale.ROOT)} → ${s.iceRemoteType.name.lowercase(Locale.ROOT)}")
-                put("remote_media", s.remoteAddress)
+            // mos / mos_min: what you heard; mos_rx: what the other side heard.
+            q.mos?.let { put("mos", it) }
+            q.mosMin?.let { put("mos_min", it) }
+            q.mosThem?.let { put("mos_rx", it) }
+            q.rttMs?.let { put("rtt", it) }
+            q.jitterMs?.let { put("jitter", it) }
+            q.lossPct?.let { put("loss", it) }
+            if (m != null) {
+                put("packets_lost", m.packetsLostRx)
+                put("codec", m.codecName)
+                put("ice", "${m.iceLocalType.name.lowercase(Locale.ROOT)} → ${m.iceRemoteType.name.lowercase(Locale.ROOT)}")
+                put("remote_media", m.remoteAddress)
+                put("encryption", ac.crypto.ifEmpty { if (cfg.mediaEnc == "none") "none" else cfg.mediaEnc })
             } else {
                 put("codec", "")
                 put("ice", "")
                 put("remote_media", "")
+                put("encryption", "")
             }
-            put("encryption", ac.crypto.ifEmpty { if (cfg.mediaEnc == "none") "none" else cfg.mediaEnc })
             put("call_id", info?.callId?.takeIf { it.isNotEmpty() } ?: ac.id)
             put("remote_uri", info?.peerUri ?: "")
             put("local_uri", info?.localUri ?: "")
@@ -1084,11 +1096,6 @@ object PhoneEngine {
             put("end_reason", reason?.takeIf { it.isNotEmpty() } ?: state.name.lowercase(Locale.ROOT))
             sipCode?.let { put("sip_code", it) }
             put("ended_by", if (ac.endedLocally || ac.userDeclined) "local" else "remote")
-            if (ac.samples > 0) {
-                put("rtt", ac.rttSum / ac.samples)
-                put("jitter", ac.jitterSum / ac.samples)
-                put("loss", ac.lossSum / ac.samples)
-            }
             put("transport", cfg.transport.uppercase(Locale.ROOT))
             put("recording", ac.recordingPath)
             Recordings.wavSeconds(ac.recordingPath)?.let { put("rec_seconds", it) }
@@ -1520,14 +1527,20 @@ object PhoneEngine {
 
     private fun fmt(v: Float, d: Int = 0) = String.format(Locale.US, "%.${d}f", v)
 
+    /** A details row for a measured figure: "—" until measured, flagged past its target. */
+    private fun figure(label: String, v: Double?, digits: Int, unit: String, target: Double): List<String> =
+        if (v == null) listOf(label, "—")
+        else listOfNotNull(label, fmt(v.toFloat(), digits) + unit, if (v > target) "1" else null)
+
     fun snapshot(): Map<String, Any?> {
         val base = mapOf<String, Any?>("dark" to config.dark, "rtl" to config.rtl)
         val f = focused ?: calls.firstOrNull() ?: return base + ("phase" to "idle")
         val other = calls.firstOrNull { it !== f }
         val s = if (config.showCallQuality) f.stats else null
-        var level = if (s == null) 0 else Quality.level(
-            s.mosLq.toDouble(), s.rttMs.toDouble(), s.jitterMs.toDouble(), s.lossPctRx.toDouble())
-        if (f.link != "ok") level = 1
+        val tick = if (s == null) null else f.figures.last
+        val link = f.linkNow
+        var level = tick?.level ?: 0
+        if (link != "ok") level = 1
         val l = config
         val second: Map<String, Any?>? = other?.let {
             when {
@@ -1563,7 +1576,7 @@ object PhoneEngine {
                 else -> l.label("calling", "Calling…")
             }
             Phase.HELD -> l.label("onHold", "On hold")
-            else -> when (f.link) {
+            else -> when (link) {
                 "reconnecting" -> l.label("reconnecting", "Reconnecting…")
                 "weak" -> l.label("poorConnection", "Poor connection")
                 // Shown while recording, so it is never silent that a call is recorded.
@@ -1581,7 +1594,7 @@ object PhoneEngine {
             "account" to "${cfg.label} · ${cfg.user}",
             "accountId" to cfg.id,
             "status" to status,
-            "link" to f.link,
+            "link" to link,
             "canRecord" to (config.recordingMode != "off" || f.recording),
             "startedAt" to f.answeredAt,
             "outgoing" to !f.incoming,
@@ -1597,9 +1610,9 @@ object PhoneEngine {
             "ringtone" to config.ringtone,
             "vibrate" to config.vibrate,
             "recording" to f.recording,
-            "mos" to if (s == null) "" else fmt(s.mosLq, 1),
-            "mosYou" to if (s == null || s.mosLq <= 0) "" else fmt(s.mosLq, 1),
-            "mosThem" to if (s == null || s.mosLqRx <= 0) "" else fmt(s.mosLqRx, 1),
+            "mos" to (tick?.mos?.let { fmt(it.toFloat(), 1) } ?: ""),
+            "mosYou" to (tick?.mos?.let { fmt(it.toFloat(), 1) } ?: ""),
+            "mosThem" to (tick?.mosThem?.let { fmt(it.toFloat(), 1) } ?: ""),
             "encrypted" to f.crypto.isNotEmpty(),
             // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.
             "qualityLevel" to level,
@@ -1611,10 +1624,11 @@ object PhoneEngine {
                 level == 1 -> "poor"
                 else -> ""
             },
+            // A third cell "1" marks a figure past its target (shown in red).
             "details" to if (s == null) emptyList() else listOf(
-                listOf(l.label("qJitter", "Jitter"), "${fmt(s.jitterMs)} ms"),
-                listOf(l.label("qLoss", "Packet loss"), "${fmt(s.lossPct, 1)} %"),
-                listOf(l.label("qRtt", "Round trip"), "${fmt(s.rttMs)} ms"),
+                figure(l.label("qJitter", "Jitter"), tick?.jitterMs, 0, " ms", Quality.JITTER_TARGET_MS),
+                figure(l.label("qLoss", "Packet loss"), tick?.lossPct, 1, " %", Quality.LOSS_TARGET_PCT),
+                figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.RTT_TARGET_MS),
                 listOf(l.label("qCodec", "Codec"), "${s.codecName} ${s.codecClockRate / 1000} kHz"),
                 listOf(l.label("qSrtp", "Encryption"), f.crypto.ifEmpty { l.label("encNone", "None") }),
                 listOf(l.label("qIce", "Network path"), s.iceLocalType.name.lowercase(Locale.ROOT)),

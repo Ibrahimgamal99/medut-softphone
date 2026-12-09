@@ -410,7 +410,7 @@ class CallActivity : Activity() {
                     setBackgroundColor(ink.line)
                     layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
                 })
-                sheetRows.addView(detailRow(r.getOrElse(0) { "" }, r.getOrElse(1) { "" }))
+                sheetRows.addView(detailRow(r.getOrElse(0) { "" }, r.getOrElse(1) { "" }, missed = r.getOrNull(2) == "1"))
             }
         }
         if (sheet == "more") {
@@ -1109,7 +1109,8 @@ class CallActivity : Activity() {
         }
     }
 
-    private fun detailRow(k: String, v: String): View = LinearLayout(this).apply {
+    /** [missed]: the figure is past its target, so it reads in the poor colour. */
+    private fun detailRow(k: String, v: String, missed: Boolean = false): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(8), 0, dp(8))
@@ -1118,7 +1119,7 @@ class CallActivity : Activity() {
             gravity = Gravity.START
             layoutParams = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        addView(text(12f, mono = true).apply {
+        addView(text(12f, mono = true, color = if (missed) ink.poor else ink.text).apply {
             this.text = v
             gravity = Gravity.END
         })

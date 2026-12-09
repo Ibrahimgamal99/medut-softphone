@@ -27,7 +27,7 @@ class HistoryWriter(private val context: Context) {
             SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READWRITE).also {
                 // sqflite holds its own connection to the same file.
                 it.rawQuery("PRAGMA busy_timeout = 3000", null).use { c -> c.moveToFirst() }
-                if (it.version < 4) Log.w(TAG, "medut.db is at schema ${it.version}, expected 4")
+                if (it.version < 5) Log.w(TAG, "medut.db is at schema ${it.version}, expected 5")
                 db = it
             }
         } catch (e: Exception) {

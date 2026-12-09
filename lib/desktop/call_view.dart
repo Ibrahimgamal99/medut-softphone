@@ -589,7 +589,9 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(children: [
             Expanded(child: Text(rows[i].first, style: TextStyle(fontSize: 13, color: ink.text2))),
-            Text(rows[i].length > 1 ? rows[i][1] : '', style: mono(context, size: 12, color: ink.text)),
+            // A third cell "1": the figure is past its target, so it reads in the poor colour.
+            Text(rows[i].length > 1 ? rows[i][1] : '',
+                style: mono(context, size: 12, color: rows[i].length > 2 && rows[i][2] == '1' ? ink.poor : ink.text)),
           ]),
         ),
       ],

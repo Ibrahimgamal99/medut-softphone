@@ -59,7 +59,8 @@ class CallRecord {
   /// Talk time, from answer to hang-up.
   final int durationSec;
 
-  /// MOS average and lowest (what you heard), and what the other side heard.
+  /// MOS average and lowest (what you heard), and what the other side heard
+  /// (stored as `mos_rx`, a name kept from before v5).
   final double? mos, mosMin, mosRx;
 
   /// Averages over the call, for the quality grade in the history.
@@ -237,7 +238,7 @@ class LocalDb extends ChangeNotifier {
     final dir = isDesktop ? (await getApplicationSupportDirectory()).path : await getDatabasesPath();
     final db = await openDatabase(
       p.join(dir, 'medut.db'),
-      version: 4,
+      version: 5,
       onUpgrade: (db, from, to) async {
         if (from < 2) {
           for (final c in ['rtt', 'jitter', 'loss']) {
@@ -250,6 +251,7 @@ class LocalDb extends ChangeNotifier {
           }
         }
         if (from < 4) await db.execute('ALTER TABLE calls ADD COLUMN rec_seconds INTEGER');
+        if (from < 5) await repairQuality(db);
       },
       onCreate: (db, _) async {
         await db.execute('''CREATE TABLE calls(
@@ -266,6 +268,26 @@ class LocalDb extends ChangeNotifier {
       },
     );
     return LocalDb._(db);
+  }
+
+  /// Calls saved before v5 kept the wrong quality figures; this puts them right:
+  /// - `mos` held what the other side heard and `mos_rx` what you heard: swapped
+  ///   back, and the low (which was the other side's) dropped.
+  /// - A tick with nothing measured yet reads 0 ms and a flawless MOS: a round
+  ///   trip of exactly 0, or jitter and loss both exactly 0, was never measured.
+  ///   A MOS of exactly 4.41 or 4.43 with nothing else measured was that same
+  ///   empty tick.
+  /// - A call no audio ever reached keeps no figures and no media path.
+  @visibleForTesting
+  static Future<void> repairQuality(DatabaseExecutor db) async {
+    await db.execute('UPDATE calls SET mos = mos_rx, mos_rx = mos, mos_min = NULL');
+    await db.execute('UPDATE calls SET rtt = NULL WHERE rtt = 0');
+    await db.execute('UPDATE calls SET jitter = NULL, loss = NULL WHERE jitter = 0 AND IFNULL(loss, 0) = 0');
+    await db.execute('UPDATE calls SET mos = NULL WHERE rtt IS NULL AND jitter IS NULL AND ROUND(mos, 2) IN (4.41, 4.43)');
+    await db.execute('UPDATE calls SET mos_rx = NULL WHERE rtt IS NULL AND ROUND(mos_rx, 2) IN (4.41, 4.43)');
+    await db.execute("UPDATE calls SET mos = NULL, mos_rx = NULL, rtt = NULL, jitter = NULL, loss = NULL, "
+        "packets_lost = NULL, codec = '', ice = '', remote_media = '', encryption = '' "
+        "WHERE IFNULL(remote_media, '') IN ('', '?')");
   }
 
   /// Native wrote a call or a message: whoever shows them reloads.

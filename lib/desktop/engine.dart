@@ -72,9 +72,14 @@ class ActiveCall {
   /// This computer hung up / declined (vs the other side or the network).
   bool endedLocally = false;
 
-  // Running sums for the call's average network figures (history grade).
-  double rttSum = 0, jitterSum = 0, lossSum = 0;
-  int samples = 0;
+  /// What the stats ticks measured: the live grade, the weak-link run, the history's averages.
+  final figures = CallFigures();
+
+  /// The latest tick with audio in it: codec, network path and media address for the history.
+  sdk.MediaStats? media;
+
+  /// [link], or "weak" when the figures have been in the poor band for a while.
+  String get linkNow => link == 'ok' && figures.weak ? 'weak' : link;
   Timer? autoAnswer;
 
   /// On the consult call of an attended transfer: the held call to hand over.
@@ -530,14 +535,23 @@ class DesktopEngine {
       case sdk.MediaStatsEvent():
         final ac = _find(e.call);
         if (ac == null) return;
-        ac.stats = e.stats;
-        if (ac.phase == Phase.active || ac.phase == Phase.held) {
-          ac
-            ..rttSum += e.stats.rttMs
-            ..jitterSum += e.stats.jitterMs
-            ..lossSum += e.stats.lossPctRx
-            ..samples += 1;
-        }
+        final s = e.stats;
+        ac.stats = s;
+        final tick = QualityTick.of(
+          packetsReceived: s.packetsReceived,
+          mosRx: s.mosLqRx,
+          mosTx: s.mosLq,
+          jitterMs: s.jitterMs,
+          txJitterMs: s.txJitterMs,
+          lossPctRx: s.lossPctRx,
+          lossPctTx: s.lossPct,
+          packetsLostRx: s.packetsLostRx,
+          rttMs: s.rttMs,
+          fecRecovered: s.fecRecovered,
+          plcConcealed: s.plcConcealed,
+        );
+        if (tick.audio) ac.media = s;
+        ac.figures.add(tick, talking: ac.phase == Phase.active);
         _push();
       case sdk.SdpNegotiationEvent():
         _find(e.call)?.crypto = e.negotiatedCrypto ?? '';
@@ -868,7 +882,10 @@ class DesktopEngine {
         // Unanswered and ended here was declined; ended by the caller or the network, missed.
         ? (answered ? CallResult.answered : (ac.userDeclined || ac.endedLocally ? CallResult.declined : CallResult.missed))
         : (failed && !answered ? CallResult.failed : CallResult.answered);
-    final s = ac.stats;
+    // Figures only from ticks that measured something, the media path only
+    // if audio ever arrived: a call that never connected keeps none.
+    final q = ac.figures;
+    final m = ac.media;
     final info = ac.info;
     final now = DateTime.now();
     final sipCode = (info != null && info.sipStatus > 0)
@@ -886,14 +903,17 @@ class DesktopEngine {
       answeredAt: ac.answeredAt,
       endedAt: now,
       durationSec: answered ? now.difference(ac.answeredAt!).inSeconds : 0,
-      mos: s == null ? null : (s.mosLqAvg > 0 ? s.mosLqAvg : s.mosLq),
-      mosMin: s != null && s.mosLqMin > 0 ? s.mosLqMin : null,
-      mosRx: s != null && s.mosLqRx > 0 ? s.mosLqRx : null,
-      packetsLost: s?.packetsLostRx,
-      codec: s?.codec ?? '',
-      icePath: s == null ? '' : '${s.iceLocalType.name} → ${s.iceRemoteType.name}',
-      remoteMedia: s?.remoteAddr ?? '',
-      encryption: ac.crypto.isNotEmpty ? ac.crypto : (cfg.mediaEnc == 'none' ? 'none' : cfg.mediaEnc),
+      // mos / mosMin: what you heard; mosRx: what the other side heard.
+      mos: q.mos,
+      mosMin: q.mosMin,
+      mosRx: q.mosThem,
+      packetsLost: m?.packetsLostRx,
+      codec: m?.codec ?? '',
+      icePath: m == null ? '' : '${m.iceLocalType.name} → ${m.iceRemoteType.name}',
+      remoteMedia: m?.remoteAddr ?? '',
+      encryption: m == null
+          ? ''
+          : (ac.crypto.isNotEmpty ? ac.crypto : (cfg.mediaEnc == 'none' ? 'none' : cfg.mediaEnc)),
       callId: (info?.callId.isNotEmpty ?? false) ? info!.callId : ac.id,
       remoteUri: info?.peerUri ?? '',
       localUri: info?.localUri ?? '',
@@ -901,9 +921,9 @@ class DesktopEngine {
       endReason: (reason ?? '').isNotEmpty ? reason! : state.name,
       sipCode: sipCode,
       endedBy: ac.endedLocally || ac.userDeclined ? 'local' : 'remote',
-      rttMs: ac.samples > 0 ? ac.rttSum / ac.samples : null,
-      jitterMs: ac.samples > 0 ? ac.jitterSum / ac.samples : null,
-      lossPct: ac.samples > 0 ? ac.lossSum / ac.samples : null,
+      rttMs: q.rttMs,
+      jitterMs: q.jitterMs,
+      lossPct: q.lossPct,
       transport: cfg.transport.toUpperCase(),
       recordingPath: ac.recordingPath,
       recordingSec: await SipService.wavSeconds(ac.recordingPath),
@@ -1237,6 +1257,10 @@ class DesktopEngine {
 
   static String _fmt(double v, [int d = 0]) => v.toStringAsFixed(d);
 
+  /// A details row for a measured figure: "—" until measured, flagged past its target.
+  static List<String> _figure(String label, double? v, int digits, String unit, double target) =>
+      v == null ? [label, '—'] : [label, '${_fmt(v, digits)}$unit', if (v > target) '1'];
+
   /// English for the grade, until the translations arrive (Quality.wordFallback).
   static const _qualityWord = ['Checking…', 'Poor', 'Fair', 'Good', 'Excellent'];
 
@@ -1246,8 +1270,10 @@ class DesktopEngine {
     if (f == null) return {...base, 'phase': 'idle'};
     final other = calls.where((c) => c != f).firstOrNull;
     final s = config.showCallQuality ? f.stats : null;
-    var level = s == null ? 0 : callQualityLevel(mos: s.mosLq, rttMs: s.rttMs, jitterMs: s.jitterMs, lossPct: s.lossPctRx);
-    if (f.link != 'ok') level = 1;
+    final tick = s == null ? null : f.figures.last;
+    final link = f.linkNow;
+    var level = tick?.level ?? 0;
+    if (link != 'ok') level = 1;
     final l = config;
     final second = other == null
         ? null
@@ -1289,7 +1315,7 @@ class DesktopEngine {
         : switch (f.phase) {
             Phase.outgoing => f.remoteRinging ? l.label('ringing', 'Ringing') : l.label('calling', 'Calling…'),
             Phase.held => l.label('onHold', 'On hold'),
-            _ => switch (f.link) {
+            _ => switch (link) {
                 'reconnecting' => l.label('reconnecting', 'Reconnecting…'),
                 'weak' => l.label('poorConnection', 'Poor connection'),
                 // Shown while recording, so it is never silent that a call is recorded.
@@ -1308,16 +1334,16 @@ class DesktopEngine {
       'account': '${cfg.label} · ${cfg.user}',
       'accountId': cfg.id,
       'status': status,
-      'link': f.link,
+      'link': link,
       'canRecord': config.recordingMode != 'off' || f.recording,
       'startedAt': f.answeredAt?.millisecondsSinceEpoch ?? 0,
       'outgoing': !f.incoming,
       'muted': f.muted,
       'held': f.phase == Phase.held,
       'recording': f.recording,
-      'mos': s == null ? '' : _fmt(s.mosLq, 1),
-      'mosYou': s == null || s.mosLq <= 0 ? '' : _fmt(s.mosLq, 1),
-      'mosThem': s == null || s.mosLqRx <= 0 ? '' : _fmt(s.mosLqRx, 1),
+      'mos': tick?.mos == null ? '' : _fmt(tick!.mos!, 1),
+      'mosYou': tick?.mos == null ? '' : _fmt(tick!.mos!, 1),
+      'mosThem': tick?.mosThem == null ? '' : _fmt(tick!.mosThem!, 1),
       'encrypted': f.crypto.isNotEmpty,
       // 3-bar grade. "Checking…" until the first sample; a link in trouble is never better than poor.
       'qualityLevel': level,
@@ -1325,9 +1351,10 @@ class DesktopEngine {
       'details': s == null
           ? const <List<String>>[]
           : [
-              [l.label('qJitter', 'Jitter'), '${_fmt(s.jitterMs)} ms'],
-              [l.label('qLoss', 'Packet loss'), '${_fmt(s.lossPct, 1)} %'],
-              [l.label('qRtt', 'Round trip'), '${_fmt(s.rttMs)} ms'],
+              // A third cell "1" marks a figure past its target (shown in red).
+              _figure(l.label('qJitter', 'Jitter'), tick?.jitterMs, 0, ' ms', qosJitterTargetMs),
+              _figure(l.label('qLoss', 'Packet loss'), tick?.lossPct, 1, ' %', qosLossTargetPct),
+              _figure(l.label('qRtt', 'Round trip'), tick?.rttMs, 0, ' ms', qosRttTargetMs),
               [l.label('qCodec', 'Codec'), '${s.codec} ${s.codecClockRate ~/ 1000} kHz'],
               [l.label('qSrtp', 'Encryption'), f.crypto.isNotEmpty ? f.crypto : l.label('encNone', 'None')],
               [l.label('qIce', 'Network path'), s.iceLocalType.name],

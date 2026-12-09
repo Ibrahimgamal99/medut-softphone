@@ -51,8 +51,12 @@ final class ActiveCall {
   var link = "ok"
   var info: CallInfo?
   var endedLocally = false
-  var rttSum = 0.0, jitterSum = 0.0, lossSum = 0.0
-  var samples = 0
+  /// What the stats ticks measured: the live grade, the weak-link run, the history's averages.
+  let figures = CallFigures()
+  /// The latest tick with audio in it: codec, network path and media address for the history.
+  var media: MediaStats?
+  /// `link`, or "weak" when the figures have been in the poor band for a while.
+  var linkNow: String { link == "ok" && figures.weak ? "weak" : link }
   var autoAnswer: DispatchWorkItem?
   /// On the consult call of an attended transfer: the held call to hand over.
   weak var transferOf: ActiveCall?
@@ -480,12 +484,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case .mediaStats(let m):
       guard let c = m.call, let ac = find(c) else { return }
       ac.stats = m.stats
-      if ac.phase == .active || ac.phase == .held {
-        ac.rttSum += Double(m.stats.rttMs)
-        ac.jitterSum += Double(m.stats.jitterMs)
-        ac.lossSum += Double(m.stats.lossPctRx)
-        ac.samples += 1
-      }
+      let tick = Tick(m.stats)
+      if tick.audio { ac.media = m.stats }
+      ac.figures.add(tick, talking: ac.phase == .active)
       push()
     case .sdpNegotiation(let s):
       if let c = s.call, let ac = find(c) { ac.crypto = s.negotiatedCrypto ?? "" }
@@ -807,7 +808,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       // Unanswered and ended here was declined; by the caller or the network, missed.
       ? (answered ? "answered" : (ac.userDeclined || ac.endedLocally ? "declined" : "missed"))
       : (failed && !answered ? "failed" : "answered")
-    let s = ac.stats
+    // Figures only from ticks that measured something, the media path only
+    // if audio ever arrived: a call that never connected keeps none.
+    let q = ac.figures
+    let m = ac.media
     let info = ac.info
     let now = Date()
     func ms(_ d: Date) -> Int { Int(d.timeIntervalSince1970 * 1000) }
@@ -829,7 +833,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     row["answered_at"] = ac.answeredAt.map(ms)
     row["ended_at"] = ms(now)
     row["duration"] = ac.answeredAt.map { Int(now.timeIntervalSince($0)) } ?? 0
-    row["encryption"] = ac.crypto.isEmpty ? (cfg.mediaEnc == "none" ? "none" : cfg.mediaEnc) : ac.crypto
+    row["encryption"] = m == nil ? "" : ac.crypto.isEmpty ? (cfg.mediaEnc == "none" ? "none" : cfg.mediaEnc) : ac.crypto
     row["call_id"] = (info?.callID).flatMap { $0.isEmpty ? nil : $0 } ?? ac.id
     row["remote_uri"] = info?.peerURI ?? ""
     row["local_uri"] = info?.localURI ?? ""
@@ -840,20 +844,17 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     row["transport"] = cfg.transport.uppercased()
     row["recording"] = ac.recordingPath
     row["rec_seconds"] = Recordings.wavSeconds(ac.recordingPath)
-    row["codec"] = s?.codecName ?? ""
-    row["ice"] = s.map { "\($0.iceLocalType) → \($0.iceRemoteType)" } ?? ""
-    row["remote_media"] = s?.remoteAddress ?? ""
-    if let s = s {
-      row["mos"] = Double(s.mosLQAvg > 0 ? s.mosLQAvg : s.mosLQ)
-      if s.mosLQMin > 0 { row["mos_min"] = Double(s.mosLQMin) }
-      if s.mosLQRx > 0 { row["mos_rx"] = Double(s.mosLQRx) }
-      row["packets_lost"] = Int(s.packetsLostRx)
-    }
-    if ac.samples > 0 {
-      row["rtt"] = ac.rttSum / Double(ac.samples)
-      row["jitter"] = ac.jitterSum / Double(ac.samples)
-      row["loss"] = ac.lossSum / Double(ac.samples)
-    }
+    row["codec"] = m?.codecName ?? ""
+    row["ice"] = m.map { "\($0.iceLocalType) → \($0.iceRemoteType)" } ?? ""
+    row["remote_media"] = m?.remoteAddress ?? ""
+    row["packets_lost"] = m.map { Int($0.packetsLostRx) }
+    // mos / mos_min: what you heard; mos_rx: what the other side heard.
+    row["mos"] = q.mos
+    row["mos_min"] = q.mosMin
+    row["mos_rx"] = q.mosThem
+    row["rtt"] = q.rttMs
+    row["jitter"] = q.jitterMs
+    row["loss"] = q.lossPct
     history.insert("calls", row)
     MedutBridge.shared.toDart("historyChanged")
     if result == "missed" { notifyMissed(ac.title) }
@@ -1216,6 +1217,13 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private func fmt(_ v: Float, _ d: Int = 0) -> String { String(format: "%.\(d)f", v) }
 
+  /// A details row for a measured figure: "—" until measured, flagged past its target.
+  private func figure(_ label: String, _ v: Double?, _ digits: Int, _ unit: String, _ target: Double) -> [String] {
+    guard let v = v else { return [label, "—"] }
+    let row = [label, fmt(Float(v), digits) + unit]
+    return v > target ? row + ["1"] : row
+  }
+
   func snapshot() -> [String: Any] {
     let l = config
     var base: [String: Any] = ["dark": l.dark, "rtl": l.rtl]
@@ -1225,8 +1233,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     }
     let other = calls.first { $0 !== f }
     let s = l.showCallQuality ? f.stats : nil
-    var level = s.map { Quality.level(mos: Double($0.mosLQ), rtt: Double($0.rttMs), jitter: Double($0.jitterMs), loss: Double($0.lossPctRx)) } ?? 0
-    if f.link != "ok" { level = 1 }
+    let tick = s == nil ? nil : f.figures.last
+    let link = f.linkNow
+    var level = tick?.level ?? 0
+    if link != "ok" { level = 1 }
     var second: [String: Any]?
     if let o = other {
       if o.phase == .incoming {
@@ -1261,8 +1271,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       case .outgoing: status = f.remoteRinging ? l.label("ringing", "Ringing") : l.label("calling", "Calling…")
       case .held: status = l.label("onHold", "On hold")
       default:
-        status = f.link == "reconnecting" ? l.label("reconnecting", "Reconnecting…")
-          : f.link == "weak" ? l.label("poorConnection", "Poor connection")
+        status = link == "reconnecting" ? l.label("reconnecting", "Reconnecting…")
+          : link == "weak" ? l.label("poorConnection", "Poor connection")
           : f.recording ? l.label("recordingNow", "This call is being recorded") : ""
       }
     }
@@ -1270,9 +1280,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     var details: [[String]] = []
     if let s = s {
       details = [
-        [l.label("qJitter", "Jitter"), "\(fmt(s.jitterMs)) ms"],
-        [l.label("qLoss", "Packet loss"), "\(fmt(s.lossPct, 1)) %"],
-        [l.label("qRtt", "Round trip"), "\(fmt(s.rttMs)) ms"],
+        // A third cell "1" marks a figure past its target (shown in red).
+        figure(l.label("qJitter", "Jitter"), tick?.jitterMs, 0, " ms", Quality.jitterTargetMs),
+        figure(l.label("qLoss", "Packet loss"), tick?.lossPct, 1, " %", Quality.lossTargetPct),
+        figure(l.label("qRtt", "Round trip"), tick?.rttMs, 0, " ms", Quality.rttTargetMs),
         [l.label("qCodec", "Codec"), "\(s.codecName) \(s.codecClockRate / 1000) kHz"],
         [l.label("qSrtp", "Encryption"), f.crypto.isEmpty ? l.label("encNone", "None") : f.crypto],
         [l.label("qIce", "Network path"), "\(s.iceLocalType)"],
@@ -1289,7 +1300,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     d["account"] = "\(cfg.label) · \(cfg.user)"
     d["accountId"] = cfg.id
     d["status"] = status
-    d["link"] = f.link
+    d["link"] = link
     d["canRecord"] = l.recordingMode != "off" || f.recording
     d["startedAt"] = f.answeredAt.map { $0.timeIntervalSince1970 * 1000 } ?? 0
     d["outgoing"] = !f.incoming
@@ -1303,15 +1314,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       return ["id": r.id, "kind": k, "name": name]
     }
     d["recording"] = f.recording
-    var mos = "", mosYou = "", mosThem = ""
-    if let s = s {
-      mos = fmt(s.mosLQ, 1)
-      if s.mosLQ > 0 { mosYou = fmt(s.mosLQ, 1) }
-      if s.mosLQRx > 0 { mosThem = fmt(s.mosLQRx, 1) }
-    }
-    d["mos"] = mos
+    let mosYou = tick?.mos.map { fmt(Float($0), 1) } ?? ""
+    d["mos"] = mosYou
     d["mosYou"] = mosYou
-    d["mosThem"] = mosThem
+    d["mosThem"] = tick?.mosThem.map { fmt(Float($0), 1) } ?? ""
     d["encrypted"] = !f.crypto.isEmpty
     d["qualityLevel"] = level
     d["qualityWord"] = l.showCallQuality && f.phase == .active ? l.label(Quality.wordKey(level), Quality.wordFallback(level)) : ""

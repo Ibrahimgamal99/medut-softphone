@@ -8,6 +8,7 @@ import 'package:medut_phone/core/db.dart';
 import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/sip/quality.dart';
 import 'package:medut_phone/sip/sip_service.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   group('provisioning', () {
@@ -119,12 +120,115 @@ void main() {
       expect(callQualityLevel(rttMs: 40, jitterMs: 5, lossPct: 0), 3);
     });
     test('one missed target drops to fair, a bad one to poor', () {
-      expect(callQualityLevel(mos: 4.4, rttMs: 200, jitterMs: 5, lossPct: 0), 2);
+      expect(callQualityLevel(mos: 4.4, rttMs: 350, jitterMs: 5, lossPct: 0), 2);
       expect(callQualityLevel(mos: 4.4, rttMs: 40, jitterMs: 5, lossPct: 3), 1);
+    });
+    test('a figure misses only above its target: 300 ms, 30 ms, 1 %', () {
+      expect(callQualityLevel(mos: 4.4, rttMs: 300, jitterMs: 30, lossPct: 1), 4);
+      expect(callQualityLevel(mos: 4.4, rttMs: 200, jitterMs: 25, lossPct: 0.5), 4);
+      expect(callQualityLevel(mos: 4.4, rttMs: 40, jitterMs: 31, lossPct: 0), 2);
     });
     test('MOS caps the grade', () {
       expect(callQualityLevel(mos: 3.8, rttMs: 40, jitterMs: 5, lossPct: 0), 3);
       expect(callQualityLevel(mos: 2.5), 1);
+    });
+  });
+
+  group('call quality ticks', () {
+    QualityTick tick({
+      int packets = 500,
+      double mosRx = 4.3,
+      double mosTx = 4.2,
+      double jitter = 4,
+      double txJitter = 3,
+      double loss = 0.2,
+      double lossTx = 0.1,
+      int lost = 1,
+      double rtt = 60,
+      int fec = 0,
+      int plc = 0,
+    }) =>
+        QualityTick.of(
+          packetsReceived: packets, mosRx: mosRx, mosTx: mosTx, jitterMs: jitter, txJitterMs: txJitter,
+          lossPctRx: loss, lossPctTx: lossTx, packetsLostRx: lost, rttMs: rtt, fecRecovered: fec, plcConcealed: plc,
+        );
+
+    test('no audio measures nothing, however good the MOS reads', () {
+      final t = tick(packets: 0, mosRx: 4.41, mosTx: 4.41, jitter: 0, txJitter: 0, loss: 0, lossTx: 0, lost: 0, rtt: 0);
+      expect([t.audio, t.mos, t.mosThem, t.jitterMs, t.lossPct, t.rttMs], [false, null, null, null, null, null]);
+      expect(t.level, 0);
+    });
+    test('audio before the first RTCP figures is not a flawless call', () {
+      final t = tick(mosRx: 4.43, mosTx: 4.43, jitter: 0, txJitter: 0, loss: 0, lossTx: 0, lost: 0, rtt: 0);
+      expect(t.audio, isTrue);
+      expect([t.mos, t.mosThem, t.jitterMs, t.rttMs], [null, null, null, null]);
+    });
+    test('a measured tick: you hear the receive MOS, they hear the send MOS', () {
+      final t = tick();
+      expect([t.mos, t.mosThem, t.jitterMs, t.lossPct, t.rttMs], [4.3, 4.2, 4, 0.2, 60]);
+    });
+    test('loss Opus FEC rebuilt is not heard', () {
+      expect(tick(loss: 4, fec: 3, plc: 1).audibleLossPct, 1);
+      expect(tick(loss: 4).audibleLossPct, 4);
+    });
+    test('the history averages measured talk-time ticks only', () {
+      final f = CallFigures()
+        ..add(tick(packets: 0, mosRx: 4.41, jitter: 0, loss: 0, lost: 0, rtt: 0), talking: false)
+        ..add(tick(mosRx: 4.43, jitter: 0, loss: 0, lost: 0, rtt: 0), talking: true)
+        ..add(tick(mosRx: 4.2, jitter: 6, rtt: 50), talking: true)
+        ..add(tick(mosRx: 4.0, jitter: 10, rtt: 70), talking: true)
+        ..add(tick(mosRx: 1.5, jitter: 200, rtt: 900), talking: false);
+      expect(f.mos, closeTo(4.1, 1e-9));
+      expect(f.mosMin, 4.0);
+      expect(f.jitterMs, 8);
+      expect(f.rttMs, 60);
+      expect(f.mosThem, 4.2);
+      expect(f.audio, isTrue);
+    });
+    test('a call no audio reached keeps no figures', () {
+      final f = CallFigures()
+        ..add(tick(packets: 0, mosRx: 4.41, mosTx: 4.41, jitter: 0, txJitter: 0, loss: 0, lossTx: 0, lost: 0, rtt: 0),
+            talking: true);
+      expect([f.audio, f.mos, f.jitterMs, f.rttMs, f.mosThem], [false, null, null, null, null]);
+    });
+    test('the link is weak after two bad ticks in a row, not after one', () {
+      final f = CallFigures()..add(tick(mosRx: 3.2), talking: true);
+      expect(f.weak, isFalse);
+      f.add(tick(jitter: 60), talking: true);
+      expect(f.weak, isTrue);
+      f.add(tick(), talking: true);
+      expect(f.weak, isFalse);
+      f
+        ..add(tick(rtt: 450), talking: true)
+        ..add(tick(loss: 4, fec: 3, plc: 1), talking: true); // 1 % heard: not bad
+      expect(f.weak, isFalse);
+    });
+  });
+
+  group('history repair (schema v5)', () {
+    test('swaps the two MOS, drops unmeasured figures and a missed call\'s media', () async {
+      sqfliteFfiInit();
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await db.execute('CREATE TABLE calls(id INTEGER PRIMARY KEY, duration INTEGER, mos REAL, mos_min REAL, mos_rx REAL, '
+          'rtt REAL, jitter REAL, loss REAL, packets_lost INTEGER, codec TEXT, ice TEXT, remote_media TEXT, encryption TEXT)');
+      Future<void> row(int id, List<Object?> v) => db.insert('calls', {
+            'id': id,
+            for (final (i, k) in ['duration', 'mos', 'mos_min', 'mos_rx', 'rtt', 'jitter', 'loss', 'packets_lost',
+              'codec', 'ice', 'remote_media', 'encryption'].indexed)
+              k: v[i],
+          });
+      // A real call, a 4-second call before any RTCP, a missed call.
+      await row(1, [35, 4.43, 4.41, 4.05, 90.9, 4.2, 0.07, 1, 'opus', 'prflx → host', '10.0.0.5:4000', 'DTLS-SRTP']);
+      await row(2, [4, 4.43, 4.43, 4.43, 0.0, 0.0, 0.0, 0, 'opus', 'prflx → host', '10.0.0.5:4002', 'DTLS-SRTP']);
+      await row(3, [0, 4.41, null, 4.41, null, null, null, 0, '', 'none → none', '?', 'dtls']);
+      await LocalDb.repairQuality(db);
+      final r = {for (final m in await db.query('calls')) m['id']: m};
+      expect([r[1]!['mos'], r[1]!['mos_rx'], r[1]!['mos_min'], r[1]!['rtt']], [4.05, 4.43, null, 90.9]);
+      expect([r[2]!['mos'], r[2]!['mos_rx'], r[2]!['rtt'], r[2]!['jitter'], r[2]!['loss'], r[2]!['codec']],
+          [null, null, null, null, null, 'opus']);
+      expect([r[3]!['mos'], r[3]!['mos_rx'], r[3]!['ice'], r[3]!['remote_media'], r[3]!['encryption']],
+          [null, null, '', '', '']);
+      await db.close();
     });
   });
 
