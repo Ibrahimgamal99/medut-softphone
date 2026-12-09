@@ -177,6 +177,22 @@ void main() {
     expect(find.text('5'), findsOneWidget);
   });
 
+  testWidgets('Android: no handle under the cursor; a selection keeps its two', (tester) async {
+    await pump(tester, const Size(412, 915));
+    await keys(tester, '01001');
+    final field = find.byType(EditableText);
+    final handles = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter.runtimeType.toString() == '_TextSelectionHandlePainter');
+    await tester.tap(field);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(handles, findsNothing);
+    await tester.tapAt(const Offset(10, 300));
+    await tester.pumpAndSettle();
+    await tester.longPress(field);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(handles, findsNWidgets(2));
+  });
+
   testWidgets('desktop: typed with no field in use, a number goes into the dialer', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {

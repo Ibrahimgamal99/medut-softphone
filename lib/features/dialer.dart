@@ -75,6 +75,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
   /// The number, with a cursor: keys go in where it stands, and the field's
   /// own menu copies, pastes and selects.
   final _ctrl = TextEditingController();
+  late final _handles = _NoCaretHandle(_ctrl);
   final _focus = FocusNode();
   String get _number => _ctrl.text;
 
@@ -391,7 +392,13 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                   ),
                 ),
               Expanded(
-                child: _NumberField(controller: _ctrl, focusNode: _focus, typing: _typing, onSubmit: _call),
+                child: _NumberField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  typing: _typing,
+                  onSubmit: _call,
+                  selectionControls: Theme.of(context).platform == TargetPlatform.android ? _handles : null,
+                ),
               ),
               if (!isDesktop) const SizedBox(width: 44),
             ]),
@@ -459,11 +466,15 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 /// Select all. The phone's keyboard stays away unless [typing]: the keypad is
 /// the way in. Enter calls. A long number gets smaller before it scrolls.
 class _NumberField extends StatelessWidget {
-  const _NumberField({required this.controller, required this.focusNode, required this.typing, required this.onSubmit});
+  const _NumberField(
+      {required this.controller, required this.focusNode, required this.typing, required this.onSubmit, this.selectionControls});
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool typing;
   final VoidCallback onSubmit;
+
+  /// The field's own when null (see [_NoCaretHandle]).
+  final TextSelectionControls? selectionControls;
 
   @override
   Widget build(BuildContext context) {
@@ -494,6 +505,7 @@ class _NumberField extends StatelessWidget {
         autocorrect: false,
         enableSuggestions: false,
         showCursor: true,
+        selectionControls: selectionControls,
         inputFormatters: [_DialFormatter(), LengthLimitingTextInputFormatter(maxDialLength)],
         onSubmitted: (_) => onSubmit(),
         // Enter calls and the field keeps the keyboard.
@@ -511,6 +523,24 @@ class _NumberField extends StatelessWidget {
       );
     });
   }
+}
+
+/// Android's text handles without the one under the cursor: it would sit
+/// over the name under the number from the first tap on, and take the taps
+/// meant for it. The keypad types at the cursor and a tap in the number moves
+/// it; the two handles of a selected range stay, to pick part of a number.
+class _NoCaretHandle extends MaterialTextSelectionControls with TextSelectionHandleControls {
+  _NoCaretHandle(this.controller);
+  final TextEditingController controller;
+
+  // A handle's size is its touch area too, asked for without saying which
+  // handle: while nothing is selected, the only one is the cursor's.
+  @override
+  Size getHandleSize(double textLineHeight) => controller.selection.isCollapsed ? Size.zero : super.getHandleSize(textLineHeight);
+
+  @override
+  Widget buildHandle(BuildContext context, TextSelectionHandleType type, double textHeight, [VoidCallback? onTap]) =>
+      type == TextSelectionHandleType.collapsed ? const SizedBox.shrink() : super.buildHandle(context, type, textHeight, onTap);
 }
 
 class _DialFormatter extends TextInputFormatter {
