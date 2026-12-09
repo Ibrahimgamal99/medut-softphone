@@ -27,6 +27,9 @@ class EngineLogicTest {
     fun qualityGradeWeighsMosAndNetwork() {
         assertEquals(0, Quality.level(null, null, null, null))
         assertEquals(4, Quality.level(4.4, 40.0, 5.0, 0.0))
+        // As shown: 4.27 reads "4.3", so it grades as 4.3 does.
+        assertEquals(4, Quality.level(4.27, 40.0, 5.0, 0.0))
+        assertEquals(3, Quality.level(4.24, 40.0, 5.0, 0.0))
         // Clean counters alone are not evidence of excellent.
         assertEquals(3, Quality.level(null, 40.0, 5.0, 0.0))
         // A good MOS on a network missing a target twice over is poor.

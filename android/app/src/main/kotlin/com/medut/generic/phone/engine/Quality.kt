@@ -35,11 +35,13 @@ object Quality {
      * it twice over counts twice; a figure not measured is skipped, never a pass.
      */
     fun level(mos: Double?, rttMs: Double?, jitterMs: Double?, lossPct: Double?): Int {
+        // Graded as shown (one decimal): 4.27 reads "4.3", the same as 4.31.
+        val shown = mos?.let { Math.round(it * 10) / 10.0 }
         val byMos: Int? = when {
-            mos == null || mos <= 0 -> null
-            mos >= 4.3 -> 4
-            mos >= 3.6 -> 3
-            mos >= 3.1 -> 2
+            shown == null || shown <= 0 -> null
+            shown >= 4.3 -> 4
+            shown >= 3.6 -> 3
+            shown >= 3.1 -> 2
             else -> 1
         }
         var measured = 0

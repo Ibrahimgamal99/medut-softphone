@@ -447,7 +447,11 @@ enum Quality {
   /// twice; a figure not measured is skipped, never a pass.
   static func level(mos: Double?, rtt: Double?, jitter: Double?, loss: Double?) -> Int {
     var byMos: Int?
-    if let m = mos, m > 0 { byMos = m >= 4.3 ? 4 : m >= 3.6 ? 3 : m >= 3.1 ? 2 : 1 }
+    // Graded as shown (one decimal): 4.27 reads "4.3", the same as 4.31.
+    if let raw = mos, raw > 0 {
+      let m = (raw * 10).rounded() / 10
+      byMos = m >= 4.3 ? 4 : m >= 3.6 ? 3 : m >= 3.1 ? 2 : 1
+    }
     var measured = 0
     var misses = 0
     func judge(_ v: Double?, _ target: Double) {

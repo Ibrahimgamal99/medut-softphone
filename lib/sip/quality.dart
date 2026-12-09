@@ -26,6 +26,8 @@ const weakAfterBadTicks = 2;
 /// 0 checking (nothing measured yet). Missing a target counts once, missing it
 /// twice over counts twice; a figure not measured is skipped, never a pass.
 int callQualityLevel({double? mos, double? rttMs, double? jitterMs, double? lossPct}) {
+  // Graded as shown (one decimal): 4.27 reads "4.3", the same as 4.31.
+  if (mos != null) mos = (mos * 10).round() / 10;
   final int? byMos = mos == null || mos <= 0
       ? null
       : mos >= 4.3

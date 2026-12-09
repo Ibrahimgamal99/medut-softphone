@@ -150,6 +150,10 @@ void main() {
       expect(callQualityLevel(mos: 4.4, rttMs: 40, jitterMs: 5, lossPct: 0), 4);
       expect(callQualityLevel(rttMs: 40, jitterMs: 5, lossPct: 0), 3);
     });
+    test('the grade goes with the score as shown: 4.27 reads 4.3, as 4.31 does', () {
+      expect(callQualityLevel(mos: 4.27, rttMs: 40, jitterMs: 5, lossPct: 0), 4);
+      expect(callQualityLevel(mos: 4.24, rttMs: 40, jitterMs: 5, lossPct: 0), 3);
+    });
     test('one missed target drops to fair, a bad one to poor', () {
       expect(callQualityLevel(mos: 4.4, rttMs: 350, jitterMs: 5, lossPct: 0), 2);
       expect(callQualityLevel(mos: 4.4, rttMs: 40, jitterMs: 5, lossPct: 3), 1);
