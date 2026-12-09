@@ -73,11 +73,14 @@ extension type _Snap(Map<String, Object?> m) {
 /// snapshot and sends every tap to [DesktopEngine.action]. [compact] is the
 /// small ringing card the window becomes while a call rings in the background.
 class DesktopCallView extends ConsumerStatefulWidget {
-  const DesktopCallView({super.key, this.compact = false, this.mini = false});
+  const DesktopCallView({super.key, this.compact = false, this.embedded = false, this.mini = false});
   final bool compact;
 
   /// The window is the small call card on top of everything.
   final bool mini;
+
+  /// In the wide layout's pane, beside the tabs: nothing to minimise to.
+  final bool embedded;
 
   @override
   ConsumerState<DesktopCallView> createState() => _DesktopCallViewState();
@@ -182,7 +185,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
         _openSheet(null);
       } else if (_keypad) {
         setState(() => _keypad = false);
-      } else {
+      } else if (!widget.embedded) {
         DesktopShell.instance.callOpen.value = false;
       }
       return KeyEventResult.handled;
@@ -503,7 +506,10 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
           child: Column(children: [
             Row(children: [
-              _iconButton(ink, Icons.keyboard_arrow_down, 'Minimise', () => DesktopShell.instance.callOpen.value = false),
+              if (widget.embedded)
+                const SizedBox(width: 44)
+              else
+                _iconButton(ink, Icons.keyboard_arrow_down, 'Minimise', () => DesktopShell.instance.callOpen.value = false),
               Expanded(
                 child: Text(s.s('account'), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, color: ink.text2)),

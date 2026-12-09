@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/db.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../desktop/call_view.dart';
+import '../desktop/desktop_shell.dart';
 import '../desktop/platform.dart';
 import '../sip/native_bridge.dart';
 import 'activity.dart';
@@ -18,14 +20,23 @@ import 'settings_screen.dart';
 
 /// Bottom tabs (Calls · Contacts · Settings), the dial button that opens the
 /// keypad over Calls and Contacts, and the card that returns to a call. On a
-/// computer the keypad is a tab of its own, first, rather than a button; the
-/// call fills the window (DesktopFrame).
+/// computer the keypad is a tab of its own, first, rather than a button, and
+/// the call fills the window (DesktopFrame); from [HomeShell.twoColumnsFrom]
+/// wide (a maximised window) the keypad, or the call, stands beside the tabs.
 enum _Tab { keypad, calls, contacts, settings }
 
-List<_Tab> get _tabs => isDesktop ? _Tab.values : const [_Tab.calls, _Tab.contacts, _Tab.settings];
+const _phoneTabs = [_Tab.calls, _Tab.contacts, _Tab.settings];
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
+
+  /// Room for both columns: the tabs at a phone's width or more, and the keypad.
+  static const twoColumnsFrom = 800.0;
+
+  /// In two columns the tabs grow to this and the keypad keeps [paneWidth];
+  /// a wider window keeps the pair in the middle.
+  static const tabsMaxWidth = 720.0;
+  static const paneWidth = 400.0;
 
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
@@ -35,6 +46,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   _Tab _tab = isDesktop ? _Tab.keypad : _Tab.calls;
   final _addCallMode = ValueNotifier<bool>(false);
   final _subs = <StreamSubscription<dynamic>>[];
+
+  /// One keypad, moved between its tab and the pane beside the tabs, so what
+  /// is typed stays when the window is maximised or brought back.
+  final _dialerKey = GlobalKey();
+
+  /// Desktop: both columns, as last laid out.
+  bool _twoColumns = false;
 
   @override
   void initState() {
@@ -56,6 +74,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     for (final s in _subs) {
       s.cancel();
     }
+    if (isDesktop) DesktopShell.instance.paneShowsCall.value = false;
     super.dispose();
   }
 
@@ -83,10 +102,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         // A number tapped in another app, for the user to check and call.
         dialFill.value = r.substring(5);
         Navigator.of(context).popUntil((r) => r.isFirst);
-        if (isDesktop) {
-          _selectTab(_Tab.keypad);
-        } else {
+        if (!isDesktop) {
           _openKeypad();
+        } else if (!_twoColumns) {
+          _selectTab(_Tab.keypad); // in two columns the keypad is on screen
         }
     }
   }
@@ -100,20 +119,79 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ));
   }
 
-  Widget _screen(_Tab tab) => switch (tab) {
-        _Tab.keypad => DialerScreen(addCallMode: _addCallMode, onShow: () => _selectTab(_Tab.keypad)),
-        _Tab.calls => const ActivityScreen(),
-        _Tab.contacts => const ContactsScreen(),
-        _Tab.settings => const SettingsScreen(),
-      };
+  /// Tells the desktop frame whether the call is in the pane beside the
+  /// tabs (two columns, and no page pushed over them) or must be laid over
+  /// the app.
+  void _paneShowsCall(bool on) {
+    final pane = DesktopShell.instance.paneShowsCall;
+    if (pane.value == on) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => pane.value = on);
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!isDesktop) return _phone(context);
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    return LayoutBuilder(builder: (context, c) {
+      final two = c.maxWidth >= HomeShell.twoColumnsFrom;
+      _twoColumns = two;
+      _paneShowsCall(two && current && ref.read(sipProvider).hasCall);
+      return _desktop(context, two);
+    });
+  }
+
+  /// One column like the phone, the keypad its first tab; or, [two], the
+  /// tabs and the keypad (or the call) side by side. Both are the same
+  /// widgets in the same places, so going from one to the other (maximising)
+  /// only lays them out again.
+  Widget _desktop(BuildContext context, bool two) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
-    final tabs = _tabs;
+    final tabs = two ? _phoneTabs : _Tab.values;
+    final shown = tabs.contains(_tab) ? _tab : _Tab.calls;
+    final dialer = DialerScreen(key: _dialerKey, addCallMode: _addCallMode, onShow: () => _selectTab(_Tab.keypad));
     return Scaffold(
-      floatingActionButton: !isDesktop && (_tab == _Tab.calls || _tab == _Tab.contacts)
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: two ? HomeShell.tabsMaxWidth + 1 + HomeShell.paneWidth : double.infinity),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: Column(children: [
+                  if (!sip.online) const OfflineBar(),
+                  Expanded(
+                    child: FloatingCallLayer(
+                      enabled: !two,
+                      child: IndexedStack(index: _Tab.values.indexOf(shown), children: [
+                        if (two) const SizedBox.shrink() else dialer,
+                        const ActivityScreen(),
+                        const ContactsScreen(),
+                        const SettingsScreen(),
+                      ]),
+                    ),
+                  ),
+                  _BottomNav(tabs: tabs, current: shown, onTap: _selectTab, tokens: t),
+                ]),
+              ),
+              if (two) ...[
+                VerticalDivider(width: 1, color: t.border),
+                SizedBox(
+                  width: HomeShell.paneWidth,
+                  child: sip.hasCall ? const DesktopCallView(embedded: true) : dialer,
+                ),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _phone(BuildContext context) {
+    final t = context.t;
+    final sip = ref.watch(sipProvider);
+    return Scaffold(
+      floatingActionButton: _tab == _Tab.calls || _tab == _Tab.contacts
           ? FloatingActionButton(
               tooltip: 'tabKeypad'.tr(),
               onPressed: _openKeypad,
@@ -129,12 +207,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           if (!sip.online) const OfflineBar(),
           Expanded(
             child: FloatingCallLayer(
-              child: IndexedStack(index: tabs.indexOf(_tab), children: [for (final tab in tabs) _screen(tab)]),
+              child: IndexedStack(index: _phoneTabs.indexOf(_tab), children: const [
+                ActivityScreen(),
+                ContactsScreen(),
+                SettingsScreen(),
+              ]),
             ),
           ),
         ]),
       ),
-      bottomNavigationBar: _BottomNav(tabs: tabs, current: _tab, onTap: _selectTab, tokens: t),
+      bottomNavigationBar: _BottomNav(tabs: _phoneTabs, current: _tab, onTap: _selectTab, tokens: t),
     );
   }
 }

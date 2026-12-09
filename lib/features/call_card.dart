@@ -32,8 +32,11 @@ Offset cardFraction(Size area, Size card, Offset topLeft, {double margin = 12}) 
 /// mute and hang up. Drag it anywhere; it stays inside [child]'s area and
 /// comes back where it was left. Tap it to open the call.
 class FloatingCallLayer extends ConsumerStatefulWidget {
-  const FloatingCallLayer({super.key, required this.child});
+  const FloatingCallLayer({super.key, required this.child, this.enabled = true});
   final Widget child;
+
+  /// Off where the call is on screen anyway (the desktop's two columns).
+  final bool enabled;
 
   @override
   ConsumerState<FloatingCallLayer> createState() => _FloatingCallLayerState();
@@ -54,7 +57,7 @@ class _FloatingCallLayerState extends ConsumerState<FloatingCallLayer> {
       final at = _dragAt ?? cardOffset(area, card, settings.callCardAt);
       return Stack(children: [
         widget.child,
-        if (call != null)
+        if (call != null && widget.enabled)
           Positioned(
             left: at.dx,
             top: at.dy,

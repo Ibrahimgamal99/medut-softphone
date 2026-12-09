@@ -85,7 +85,7 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
       localizationsDelegates: context.localizationDelegates,
       // Desktop: the call screen and the ringing card around the app.
       builder: isDesktop ? (context, child) => DesktopFrame(child: child ?? const SizedBox.shrink()) : null,
-      navigatorObservers: [if (isDesktop) DesktopFrame.menus],
+      navigatorObservers: [if (isDesktop) DesktopFrame.pages],
       home: const _Root(),
     );
   }
