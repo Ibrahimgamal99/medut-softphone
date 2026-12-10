@@ -23,7 +23,9 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.medut.generic.phone"
-    compileSdk = flutter.compileSdkVersion
+    // 37 for permission_handler_android 14 (Flutter 3.44 defaults to 36).
+    // targetSdk stays Flutter's: the app's behaviour is unchanged.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

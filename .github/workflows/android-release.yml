@@ -37,6 +37,11 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Android SDK platform 37 (the app compiles against it)
+        # A here-string, not `yes |`: steps run with pipefail, and yes would
+        # end with SIGPIPE.
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" <<< y > /dev/null'
+
       - name: Version from pubspec.yaml must match the tag
         id: version
         run: |

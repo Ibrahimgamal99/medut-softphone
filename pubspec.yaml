@@ -35,7 +35,7 @@ dependencies:
   easy_localization: ^3.0.7
   intl: ^0.20.2
 
-  permission_handler: ^11.3.1
+  permission_handler: ^13.1.1
 
   # Add-account: scan a provisioning QR, or import an account JSON file
   mobile_scanner: ^7.5.0
