@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -90,6 +91,11 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
   List<CallRecord> _recent = const [];
   // Kept from initState: ref can't be used in dispose.
   late final LocalDb _db = ref.read(dbProvider);
+  late final SipService _sip = ref.read(sipProvider);
+
+  /// Call was pressed: the number goes once the engine reports the call (a
+  /// moment later), and stays for another try if no call comes.
+  Timer? _clearOnCall;
 
   @override
   void initState() {
@@ -97,6 +103,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     _ctrl.addListener(_changed);
     _loadRecent();
     _db.addListener(_loadRecent);
+    _sip.addListener(_callUp);
     if (isDesktop) HardwareKeyboard.instance.addHandler(_typedAnywhere);
     dialFill.addListener(_takeFill);
     _takeFill();
@@ -114,6 +121,8 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     if (isDesktop) HardwareKeyboard.instance.removeHandler(_typedAnywhere);
     dialFill.removeListener(_takeFill);
     _db.removeListener(_loadRecent);
+    _sip.removeListener(_callUp);
+    _clearOnCall?.cancel();
     _ctrl.removeListener(_changed);
     _ctrl.dispose();
     _focus.dispose();
@@ -121,6 +130,12 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
   }
 
   void _changed() => setState(() {});
+
+  void _callUp() {
+    if (_clearOnCall?.isActive != true || !_sip.hasCall) return;
+    _clearOnCall!.cancel();
+    _ctrl.clear();
+  }
 
   /// Desktop: back on the keypad tab, the number takes the keyboard.
   bool _shown = true;
@@ -283,9 +298,16 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
       return;
     }
     if (!mounted) return;
+    final hadCall = sip.hasCall;
     await placeCall(context, ref, _number.trim(), accountId: _accountId);
     widget.addCallMode.value = false;
-    if (sip.hasCall) _ctrl.clear();
+    if (hadCall) {
+      _ctrl.clear(); // a second call: the first one is up already
+    } else {
+      _clearOnCall?.cancel();
+      _clearOnCall = Timer(const Duration(seconds: 10), () {});
+      _callUp(); // in case it is up already
+    }
   }
 
   Future<void> _pickAccount(String? selectedId) async {

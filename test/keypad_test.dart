@@ -303,6 +303,32 @@ void main() {
     }
   });
 
+  testWidgets('the number goes once the call is up (a moment after Call), and stays if no call comes', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux; // no microphone prompt
+    try {
+      await pump(tester, const Size(412, 915));
+      await keys(tester, '201');
+      await tester.tap(find.byIcon(Icons.call).last);
+      await tester.pump();
+      expect(number(tester).text, '201'); // the engine has not answered yet
+      sip.calls.add(ActiveCall(id: 'c1', runtime: sip.runtimes['a1']!, number: '201', name: '', phase: Phase.outgoing));
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      sip.notifyListeners();
+      await tester.pump();
+      expect(number(tester).text, '');
+
+      sip.calls.clear();
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      sip.notifyListeners();
+      await keys(tester, '202');
+      await tester.tap(find.byIcon(Icons.call).last);
+      await tester.pump(const Duration(seconds: 11)); // no call came: kept for another try
+      expect(number(tester).text, '202');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('a registered account says nothing about it', (tester) async {
     await pump(tester, const Size(360, 640));
     expect(find.text('regFailed'), findsNothing);
