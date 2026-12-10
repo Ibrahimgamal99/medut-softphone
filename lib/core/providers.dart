@@ -1,4 +1,5 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+// ChangeNotifierProvider lives in legacy.dart since Riverpod 3.
+import 'package:flutter_riverpod/legacy.dart';
 
 import '../sip/sip_service.dart';
 import 'accounts.dart';

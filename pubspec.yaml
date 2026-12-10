@@ -22,7 +22,7 @@ dependencies:
       path: bindings/flutter
       ref: 127e7cc129bddc26b874ee84a843727303667083
 
-  flutter_riverpod: ^2.6.1
+  flutter_riverpod: ^3.5.0
 
   # Accounts: passwords in Keychain/Keystore, everything else in prefs
   flutter_secure_storage: ^9.2.4
