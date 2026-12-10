@@ -263,18 +263,10 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       if (_open == g.key) _open = null;
     });
     final db = ref.read(dbProvider)..deleteCalls(ids);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text('callsDeleted'.plural(calls.length)),
-        action: SnackBarAction(
-          label: 'undo'.tr(),
-          onPressed: () async {
-            await db.restoreCalls(calls);
-            if (mounted) setState(() => _deleted.removeAll(ids));
-          },
-        ),
-      ));
+    showUndoMessage(ScaffoldMessenger.of(context), 'callsDeleted'.plural(calls.length), () async {
+      await db.restoreCalls(calls);
+      if (mounted) setState(() => _deleted.removeAll(ids));
+    });
   }
 
   @override
@@ -957,12 +949,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
     final id = c.id;
     if (id == null) return;
     final db = ref.read(dbProvider)..deleteCall(id);
-    ScaffoldMessenger.of(widget.outer)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text('callsDeleted'.plural(1)),
-        action: SnackBarAction(label: 'undo'.tr(), onPressed: () => db.restoreCalls([c])),
-      ));
+    showUndoMessage(ScaffoldMessenger.of(widget.outer), 'callsDeleted'.plural(1), () => db.restoreCalls([c]));
   }
 
   @override

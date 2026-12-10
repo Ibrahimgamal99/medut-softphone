@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:easy_localization/easy_localization.dart' show StringTranslateExtension;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -245,4 +247,18 @@ Future<void> showRowMenu(BuildContext context, Offset at, List<RowAction> action
     ],
   );
   if (pick != null) actions[pick].$3();
+}
+
+/// Shows [message] with Undo. It goes after a few seconds, as messages
+/// always did: Flutter now keeps one with an action until it is tapped. With
+/// a screen reader on, it still stays until dismissed.
+void showUndoMessage(ScaffoldMessengerState messenger, String message, VoidCallback onUndo) {
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(message),
+      duration: const Duration(seconds: 6),
+      persist: MediaQuery.accessibleNavigationOf(messenger.context),
+      action: SnackBarAction(label: 'undo'.tr(), onPressed: onUndo),
+    ));
 }
