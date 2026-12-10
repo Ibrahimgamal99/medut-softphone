@@ -350,7 +350,9 @@ Color qualityColor(Tokens t, int level) => switch (level) {
       _ => t.grey,
     };
 
-/// 3-bar Voice Quality Indicator for a finished or live call.
+/// 3-bar Voice Quality Indicator for a finished or live call. The bars rise
+/// from the left in every language, like a signal meter (and as the phone's
+/// call screens draw them).
 class QualityBars extends StatelessWidget {
   const QualityBars({super.key, this.mos, this.rttMs, this.jitterMs, this.lossPct, this.barWidth = 4});
   final double? mos, rttMs, jitterMs, lossPct;
@@ -365,6 +367,7 @@ class QualityBars extends StatelessWidget {
     return Semantics(
       label: qualityWordKey(level).tr(),
       child: Row(
+        textDirection: TextDirection.ltr,
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: List.generate(3, (i) {

@@ -992,7 +992,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
       padding: const EdgeInsetsDirectional.fromSTEB(11, 6, 10, 6),
       decoration: BoxDecoration(color: fg.withAlpha(0x26), borderRadius: BorderRadius.circular(18)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        _Bars(level: level, lit: fg, off: ink.tint(0x40)),
+        LevelBars(level: level, lit: fg, off: ink.tint(0x40)),
         const SizedBox(width: 7),
         Text(s.s('qualityWord'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg)),
         if (s.s('mos').isNotEmpty) ...[
@@ -1181,20 +1181,23 @@ class _AudioSheetState extends ConsumerState<_AudioSheet> {
 }
 
 /// Three rising signal bars (QualityBars.kt): the 0–4 grade, 4 showing as 3.
-class _Bars extends StatelessWidget {
-  const _Bars({required this.level, required this.lit, required this.off});
+/// The call view's 3 quality bars for a 0–4 grade (4 shows as 3), [lit] in
+/// the grade's colour.
+class LevelBars extends StatelessWidget {
+  const LevelBars({super.key, required this.level, required this.lit, required this.off});
   final int level;
   final Color lit, off;
 
   @override
   Widget build(BuildContext context) {
     final n = level.clamp(0, 3);
-    return Row(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+    // Rising from the left in every language, like a signal meter.
+    return Row(textDirection: TextDirection.ltr, crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < 3; i++)
         Container(
           width: 4,
           height: 7 + i * 5,
-          margin: EdgeInsetsDirectional.only(end: i < 2 ? 2.8 : 0),
+          margin: EdgeInsets.only(right: i < 2 ? 2.8 : 0),
           decoration: BoxDecoration(color: i < n ? lit : off, borderRadius: BorderRadius.circular(2)),
         ),
     ]);
