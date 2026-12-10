@@ -334,6 +334,14 @@ void main() {
     expect(find.text('regFailed'), findsNothing);
   });
 
+  testWidgets('reconnecting on a narrow phone: the status pill is its icon alone, the line below has the words', (tester) async {
+    await pump(tester, const Size(360, 640), status: RegStatus.reconnecting);
+    final pill = find.byType(StatusPill);
+    expect(find.descendant(of: pill, matching: find.byIcon(Icons.sync)), findsOneWidget);
+    expect(find.descendant(of: pill, matching: find.byType(Text)), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a failed account says why under the header', (tester) async {
     await pump(tester, const Size(360, 640), status: RegStatus.failed);
     expect(find.text('regFailed'), findsOneWidget);

@@ -34,17 +34,21 @@ String _elapsed(Duration d) {
 class StatusPill extends ConsumerStatefulWidget {
   const StatusPill({super.key, this.compact = false});
 
-  /// For a crowded header: short label, no timer.
+  /// For a crowded header: short label, no timer; while not connected, the
+  /// icon alone (the line under the header says it in words).
   final bool compact;
 
   @override
   ConsumerState<StatusPill> createState() => _StatusPillState();
 }
 
-class _StatusPillState extends ConsumerState<StatusPill> {
+class _StatusPillState extends ConsumerState<StatusPill> with SingleTickerProviderStateMixin {
   late final Timer _tick = Timer.periodic(const Duration(seconds: 1), (_) {
     if (mounted) setState(() {});
   });
+
+  /// Turns the reconnect icon while it reconnects.
+  late final _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
 
   @override
   void initState() {
@@ -55,6 +59,7 @@ class _StatusPillState extends ConsumerState<StatusPill> {
   @override
   void dispose() {
     _tick.cancel();
+    _spin.dispose();
     super.dispose();
   }
 
@@ -72,7 +77,8 @@ class _StatusPillState extends ConsumerState<StatusPill> {
     final IconData icon;
     String time = '';
     VoidCallback onTap = () => showStatusSheet(context);
-    if (rt != null && rt.status != RegStatus.registered && rt.status != RegStatus.off) {
+    final down = rt != null && rt.status != RegStatus.registered && rt.status != RegStatus.off;
+    if (down) {
       final failed = rt.status == RegStatus.failed;
       label = failed ? 'notConnected'.tr() : 'regReconnecting'.tr();
       color = failed ? t.danger : t.warn;
@@ -90,36 +96,50 @@ class _StatusPillState extends ConsumerState<StatusPill> {
       }
     }
 
+    final spinning = icon == Icons.sync && !MediaQuery.disableAnimationsOf(context);
+    if (spinning && !_spin.isAnimating) {
+      _spin.repeat();
+    } else if (!spinning && _spin.isAnimating) {
+      _spin.reset();
+    }
+    final iconOnly = widget.compact && down;
+    final glyph = RotationTransition(turns: _spin, child: Icon(icon, size: iconOnly ? 18 : 16, color: color));
+
     return Semantics(
       button: true,
-      label: 'yourStatus'.tr(),
+      label: iconOnly ? label : 'yourStatus'.tr(),
       child: Material(
         color: color.withValues(alpha: 0.13),
         shape: StadiumBorder(side: BorderSide(color: color.withValues(alpha: 0.34))),
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onTap,
-          child: Container(
-            height: 34,
-            padding: const EdgeInsetsDirectional.only(start: 10, end: 6),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: widget.compact ? 84 : (narrow ? 96 : 132)),
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: captionSpacing(label, 0.3), color: color)),
-              ),
-              if (time.isNotEmpty) ...[
-                const SizedBox(width: 7),
-                Text(time,
-                    style: mono(context, size: 12, weight: FontWeight.w600, color: t.text.withValues(alpha: 0.75))),
-              ],
-              Icon(Icons.keyboard_arrow_down, size: 18, color: color),
-            ]),
-          ),
+          child: iconOnly
+              ? Tooltip(
+                  message: label,
+                  child: SizedBox(height: 34, width: 40, child: Center(child: glyph)),
+                )
+              : Container(
+                  height: 34,
+                  padding: const EdgeInsetsDirectional.only(start: 10, end: 6),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    glyph,
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: widget.compact ? 84 : (narrow ? 96 : 132)),
+                      child: Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: captionSpacing(label, 0.3), color: color)),
+                    ),
+                    if (time.isNotEmpty) ...[
+                      const SizedBox(width: 7),
+                      Text(time,
+                          style: mono(context, size: 12, weight: FontWeight.w600, color: t.text.withValues(alpha: 0.75))),
+                    ],
+                    Icon(Icons.keyboard_arrow_down, size: 18, color: color),
+                  ]),
+                ),
         ),
       ),
     );
