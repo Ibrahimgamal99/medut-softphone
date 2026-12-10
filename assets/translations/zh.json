@@ -293,6 +293,8 @@
   "showCallQualitySub": "在通话界面显示 MOS 和通话详情",
   "blockedNumbers": "已屏蔽的号码",
   "blockNumber": "屏蔽号码",
+  "numberBlocked": "已屏蔽 {n}：其来电不会响铃",
+  "numberUnblocked": "已取消屏蔽 {n}",
   "blockedNone": "没有已屏蔽的号码",
   "unblock": "取消屏蔽",
   "clearHistory": "清除通话记录",

@@ -153,7 +153,8 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                 padding: const EdgeInsets.only(top: 14, bottom: 8),
                 child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.text2)),
               );
-          Widget chip(String text, bool on, VoidCallback onTap) => ChoiceChip(
+          Widget chip(IconData icon, String text, bool on, VoidCallback onTap) => ChoiceChip(
+                avatar: Icon(icon, size: 18, color: on ? t.accentText : t.text2),
                 label: Text(text),
                 selected: on,
                 showCheckmark: false,
@@ -172,10 +173,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                 Text('historyFilters'.tr(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 label('direction'.tr()),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  chip('filterAll'.tr(), _more.direction == null, () => update(_more.copyWith(direction: () => null))),
-                  chip('incoming'.tr(), _more.direction == CallDirection.incoming,
+                  // The same arrows as the calls in the list.
+                  chip(Icons.swap_vert, 'filterAll'.tr(), _more.direction == null, () => update(_more.copyWith(direction: () => null))),
+                  chip(Icons.call_received, 'incoming'.tr(), _more.direction == CallDirection.incoming,
                       () => update(_more.copyWith(direction: () => CallDirection.incoming))),
-                  chip('outgoing'.tr(), _more.direction == CallDirection.outgoing,
+                  chip(Icons.call_made, 'outgoing'.tr(), _more.direction == CallDirection.outgoing,
                       () => update(_more.copyWith(direction: () => CallDirection.outgoing))),
                 ]),
                 label('days'.tr()),
@@ -201,19 +203,26 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                 ]),
                 label('order'.tr()),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  chip('newestFirst'.tr(), !_more.oldestFirst, () => update(_more.copyWith(oldestFirst: false))),
-                  chip('oldestFirst'.tr(), _more.oldestFirst, () => update(_more.copyWith(oldestFirst: true))),
+                  chip(Icons.arrow_downward, 'newestFirst'.tr(), !_more.oldestFirst, () => update(_more.copyWith(oldestFirst: false))),
+                  chip(Icons.arrow_upward, 'oldestFirst'.tr(), _more.oldestFirst, () => update(_more.copyWith(oldestFirst: true))),
                 ]),
                 const SizedBox(height: 18),
                 Row(children: [
                   Expanded(
-                    child: TextButton(
+                    child: TextButton.icon(
                       onPressed: _more.active == 0 ? null : () => update(const HistoryFilter()),
-                      child: Text('resetFilters'.tr()),
+                      icon: const Icon(Icons.restart_alt, size: 18),
+                      label: Text('resetFilters'.tr()),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx), child: Text('done'.tr()))),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.check, size: 18),
+                      label: Text('done'.tr()),
+                    ),
+                  ),
                 ]),
               ]),
             ),
@@ -920,10 +929,19 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
     Navigator.of(widget.outer).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: c.number, title: c.title)));
   }
 
-  void _block() {
+  /// Blocks (or unblocks) the number, says so, and offers to undo it.
+  void _setBlocked(bool block) {
     Navigator.pop(context);
     final s = ref.read(settingsProvider);
-    s.blocked = {...s.blocked, c.number};
+    final before = s.blocked;
+    s.blocked = block ? {...before, c.number} : before.where((n) => n != c.number).toSet();
+    final n = ltrIsolate(c.number);
+    ScaffoldMessenger.of(widget.outer)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(block ? 'numberBlocked'.tr(namedArgs: {'n': n}) : 'numberUnblocked'.tr(namedArgs: {'n': n})),
+        action: SnackBarAction(label: 'undo'.tr(), onPressed: () => s.blocked = before),
+      ));
   }
 
   void _delete() {
@@ -943,6 +961,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
   Widget build(BuildContext context) {
     final t = context.t;
     final manyAccounts = ref.watch(accountsProvider).accounts.length > 1;
+    final blocked = ref.watch(settingsProvider).blocked.contains(c.number);
     final missed = c.result == CallResult.missed;
     final sub = [
       if (c.number != c.title) c.number,
@@ -990,8 +1009,8 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
                         : ['${c.title} · ${c.number}', for (final (k, val) in callInfoRows(c)) '$k: $val'].join('\n'),
                   )),
                   itemBuilder: (_) => [
-                    PopupMenuItem(value: 0, child: Text('copyNumber'.tr())),
-                    PopupMenuItem(value: 1, child: Text('copyCallDetails'.tr())),
+                    PopupMenuItem(value: 0, child: menuRow(context, Icons.copy, 'copyNumber'.tr())),
+                    PopupMenuItem(value: 1, child: menuRow(context, Icons.description_outlined, 'copyCallDetails'.tr())),
                   ],
                 ),
               ),
@@ -1011,11 +1030,36 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
             _TechnicalRow(c, open: _technical, onTap: () => setState(() => _technical = !_technical)),
             if (_technical) _CallInfoTable(c),
             const SizedBox(height: 4),
-            Row(children: [
-              TextButton(onPressed: _block, child: Text('blockNumber'.tr(), style: TextStyle(color: t.danger, fontWeight: FontWeight.w700))),
-              const Spacer(),
-              TextButton(onPressed: _delete, child: Text('delete'.tr(), style: TextStyle(color: t.danger, fontWeight: FontWeight.w700))),
-            ]),
+            // Side by side when they fit; on a narrow phone, or in a longer
+            // language, one under the other.
+            SizedBox(
+              width: double.infinity,
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                children: [
+                  if (blocked)
+                    TextButton.icon(
+                      onPressed: () => _setBlocked(false),
+                      icon: const Icon(Icons.check_circle_outline, size: 18),
+                      label: Text('unblock'.tr(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: () => _setBlocked(true),
+                      style: TextButton.styleFrom(foregroundColor: t.danger),
+                      icon: const Icon(Icons.block, size: 18),
+                      label: Text('blockNumber'.tr(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  TextButton.icon(
+                    onPressed: _delete,
+                    style: TextButton.styleFrom(foregroundColor: t.danger),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: Text('delete'.tr(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
           ]),
         ),
       ),

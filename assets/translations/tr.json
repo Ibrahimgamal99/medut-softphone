@@ -293,6 +293,8 @@
   "showCallQualitySub": "Arama ekranında MOS ve arama ayrıntıları",
   "blockedNumbers": "Engellenen numaralar",
   "blockNumber": "Numarayı engelle",
+  "numberBlocked": "{n} engellendi: aramaları çalmayacak",
+  "numberUnblocked": "{n} engeli kaldırıldı",
   "blockedNone": "Engellenen numara yok",
   "unblock": "Engeli kaldır",
   "clearHistory": "Arama geçmişini temizle",

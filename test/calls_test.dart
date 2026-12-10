@@ -74,6 +74,7 @@ class _FakeDb extends ChangeNotifier implements LocalDb {
 }
 
 late _FakeDb _db;
+late AppSettings _settings;
 
 void main() {
   setUpAll(() async {
@@ -100,7 +101,7 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('medut/native'), (_) async => null);
     SharedPreferences.setMockInitialValues({});
     final store = await AccountStore.load();
-    final settings = await AppSettings.load();
+    final settings = _settings = await AppSettings.load();
     final db = _db = _FakeDb();
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
@@ -184,6 +185,30 @@ void main() {
     await tester.tapAt(const Offset(180, 20));
     await tester.pumpAndSettle();
     expect(find.text('Technical details'), findsNothing);
+
+    // Block, with its icon: said, and undone.
+    await tester.tap(find.text('Reception'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.block), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+    await tester.tap(find.text('Block number'));
+    await tester.pumpAndSettle();
+    expect(_settings.blocked, {'220'});
+    expect(find.textContaining('is blocked'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(_settings.blocked, isEmpty);
+    // A blocked number's sheet offers Unblock instead.
+    _settings.blocked = {'220'};
+    await tester.tap(find.text('Reception'));
+    await tester.pumpAndSettle();
+    expect(find.text('Block number'), findsNothing);
+    await tester.tap(find.text('Unblock'));
+    await tester.pumpAndSettle();
+    expect(_settings.blocked, isEmpty);
+    expect(find.textContaining('is unblocked'), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(ActivityScreen))).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
 
     // A name.
     await tester.tap(find.byIcon(Icons.search));

@@ -293,6 +293,8 @@
   "showCallQualitySub": "MOS und Anrufdetails auf dem Anrufbildschirm",
   "blockedNumbers": "Blockierte Nummern",
   "blockNumber": "Nummer blockieren",
+  "numberBlocked": "{n} ist gesperrt: Anrufe davon klingeln nicht",
+  "numberUnblocked": "{n} ist nicht mehr gesperrt",
   "blockedNone": "Keine blockierten Nummern",
   "unblock": "Blockierung aufheben",
   "clearHistory": "Anrufliste löschen",

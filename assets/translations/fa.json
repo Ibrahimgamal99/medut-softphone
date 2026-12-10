@@ -293,6 +293,8 @@
   "showCallQualitySub": "MOS و جزئیات تماس در صفحه تماس",
   "blockedNumbers": "شماره‌های مسدودشده",
   "blockNumber": "مسدود کردن شماره",
+  "numberBlocked": "{n} مسدود شد: تماس‌هایش زنگ نمی‌خورد",
+  "numberUnblocked": "{n} از مسدودی خارج شد",
   "blockedNone": "هیچ شماره‌ای مسدود نشده است",
   "unblock": "رفع انسداد",
   "clearHistory": "پاک کردن سابقه تماس",

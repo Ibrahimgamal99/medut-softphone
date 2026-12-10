@@ -293,6 +293,8 @@
   "showCallQualitySub": "MOS e detalhes da chamada na tela de chamada",
   "blockedNumbers": "Números bloqueados",
   "blockNumber": "Bloquear número",
+  "numberBlocked": "{n} está bloqueado: as chamadas dele não vão tocar",
+  "numberUnblocked": "{n} está desbloqueado",
   "blockedNone": "Nenhum número bloqueado",
   "unblock": "Desbloquear",
   "clearHistory": "Limpar histórico de chamadas",

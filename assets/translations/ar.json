@@ -293,6 +293,8 @@
   "showCallQualitySub": "MOS وتفاصيل المكالمة على شاشة الاتصال",
   "blockedNumbers": "الأرقام المحظورة",
   "blockNumber": "حظر الرقم",
+  "numberBlocked": "تم حظر {n}: لن ترنّ مكالماته",
+  "numberUnblocked": "تم إلغاء حظر {n}",
   "blockedNone": "لا توجد أرقام محظورة",
   "unblock": "إلغاء الحظر",
   "clearHistory": "مسح سجل المكالمات",

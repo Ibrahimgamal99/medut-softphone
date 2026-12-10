@@ -215,6 +215,16 @@ typedef RowAction = (IconData icon, String label, VoidCallback run, {bool danger
 
 /// Desktop: a row's actions in a menu at the pointer (right-click). The
 /// phone has its swipes and long-presses instead.
+/// A menu row: its icon, then its label; red for what removes something.
+Widget menuRow(BuildContext context, IconData icon, String label, {bool danger = false}) {
+  final t = context.t;
+  return Row(children: [
+    Icon(icon, size: 18, color: danger ? t.danger : t.text2),
+    const SizedBox(width: 12),
+    Flexible(child: Text(label, style: TextStyle(color: danger ? t.danger : t.text))),
+  ]);
+}
+
 Future<void> showRowMenu(BuildContext context, Offset at, List<RowAction> actions) async {
   final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
   final p = overlay.globalToLocal(at);
@@ -230,11 +240,7 @@ Future<void> showRowMenu(BuildContext context, Offset at, List<RowAction> action
         PopupMenuItem<int>(
           value: i,
           height: 40,
-          child: Row(children: [
-            Icon(actions[i].$1, size: 18, color: actions[i].danger ? t.danger : t.text2),
-            const SizedBox(width: 12),
-            Text(actions[i].$2, style: TextStyle(color: actions[i].danger ? t.danger : t.text)),
-          ]),
+          child: menuRow(context, actions[i].$1, actions[i].$2, danger: actions[i].danger),
         ),
     ],
   );

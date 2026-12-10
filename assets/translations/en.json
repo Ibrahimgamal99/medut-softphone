@@ -293,6 +293,8 @@
   "showCallQualitySub": "MOS and call details on the call screen",
   "blockedNumbers": "Blocked numbers",
   "blockNumber": "Block number",
+  "numberBlocked": "{n} is blocked: its calls won't ring",
+  "numberUnblocked": "{n} is unblocked",
   "blockedNone": "No blocked numbers",
   "unblock": "Unblock",
   "clearHistory": "Clear call history",
