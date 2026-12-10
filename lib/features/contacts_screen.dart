@@ -676,10 +676,7 @@ class _PersonSheet extends ConsumerWidget {
         if (isDesktop && !inContacts && watched == null)
           option(Icons.person_add_alt, 'saveToMedutContacts'.tr(), sub: 'saveToContactsSub'.tr(namedArgs: {'n': number}),
               onTap: () async {
-            final name = await _askName(context, display);
-            if (name == null) return;
-            nav.pop();
-            await contacts.saveContact(name, number);
+            if (await saveToContacts(context, contacts, number, suggested: display)) nav.pop();
           }),
         if (isDesktop && inContacts)
           option(Icons.person_remove_outlined, 'removeFromContacts'.tr(), color: t.danger, onTap: () async {
@@ -689,8 +686,7 @@ class _PersonSheet extends ConsumerWidget {
         if (!isDesktop && ext && !inContacts && watched == null)
           option(Icons.person_add_alt, 'saveToContacts'.tr(), sub: 'saveToContactsSub'.tr(namedArgs: {'n': number}), onTap: () async {
             nav.pop();
-            await FlutterContacts.openExternalInsert(Contact(phones: [Phone(number)]));
-            await contacts.load();
+            await saveToContacts(context, contacts, number);
           }),
         if (watched != null)
           option(Icons.delete_outline, 'removeColleague'.tr(), color: t.danger, onTap: () {
@@ -835,6 +831,25 @@ class StatusRulesScreen extends ConsumerWidget {
       ]),
     );
   }
+}
+
+/// The label for [saveToContacts] here: Medut's address book on a
+/// computer, the phone's contacts on a phone.
+String saveToContactsLabel() => isDesktop ? 'saveToMedutContacts'.tr() : 'saveToContacts'.tr();
+
+/// "Save to contacts" for a number not in them: on a computer, Medut's own
+/// address book under a name you give; on a phone, the phone's new-contact
+/// screen with the number filled in. False when the name was not given.
+Future<bool> saveToContacts(BuildContext context, ContactsService contacts, String number, {String suggested = ''}) async {
+  if (isDesktop) {
+    final name = await _askName(context, suggested);
+    if (name == null) return false;
+    await contacts.saveContact(name, number);
+    return true;
+  }
+  await FlutterContacts.openExternalInsert(Contact(phones: [Phone(number)]));
+  await contacts.load();
+  return true;
 }
 
 /// Desktop "Save to contacts": the name to save under, or null.

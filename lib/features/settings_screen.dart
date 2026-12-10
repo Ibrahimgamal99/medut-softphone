@@ -24,6 +24,7 @@ import '../sip/sip_service.dart';
 import '../sip/tones.dart';
 import '../ui/widgets.dart';
 import 'accounts.dart';
+import 'block.dart';
 import 'contacts_screen.dart' show StatusRulesScreen, officeHoursText;
 import 'log_screen.dart';
 import 'status.dart';
@@ -842,7 +843,7 @@ class BlockedScreen extends ConsumerWidget {
                   trailing: IconButton(
                     tooltip: 'unblock'.tr(),
                     icon: const Icon(Icons.close),
-                    onPressed: () => s.blocked = s.blocked.where((x) => x != n).toSet(),
+                    onPressed: () => setNumberBlocked(ScaffoldMessenger.of(context), s, n, false),
                   ),
                 ),
             ]),

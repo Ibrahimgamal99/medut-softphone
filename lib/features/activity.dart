@@ -13,6 +13,8 @@ import 'package:just_audio/just_audio.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../ui/panels.dart';
+import 'block.dart';
+import 'contacts_screen.dart' show saveToContacts, saveToContactsLabel;
 import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
@@ -447,8 +449,15 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       },
       onDismissed: (_) => _delete(g),
       child: GestureDetector(
-        // Desktop: what the swipes do, in a menu at the pointer.
+        // What the swipes do and more, in a menu: right-click on a
+        // computer, long-press on a phone.
         onSecondaryTapUp: isDesktop ? (d) => _rowMenu(g, title, last, d.globalPosition) : null,
+        onLongPressStart: isDesktop
+            ? null
+            : (d) {
+                Feedback.forLongPress(context);
+                _rowMenu(g, title, last, d.globalPosition);
+              },
         child: _PersonRow(
           g: g,
           title: title,
@@ -462,12 +471,21 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     );
   }
 
-  void _rowMenu(PersonDay g, String title, CallRecord? last, Offset at) => unawaited(showRowMenu(context, at, [
-        (Icons.call_outlined, 'call'.tr(), () => placeCall(context, ref, g.number, accountId: last?.accountId, name: title == g.number ? null : title), danger: false),
-        (Icons.chat_bubble_outline, 'message'.tr(), () => _openChat(g.number, title), danger: false),
-        (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: g.number))), danger: false),
-        if (g.calls.isNotEmpty) (Icons.delete_outline, 'delete'.tr(), () => _delete(g), danger: true),
-      ]));
+  void _rowMenu(PersonDay g, String title, CallRecord? last, Offset at) {
+    final settings = ref.read(settingsProvider);
+    final blocked = settings.blocked.contains(g.number);
+    final messenger = ScaffoldMessenger.of(context);
+    unawaited(showRowMenu(context, at, [
+      (Icons.call_outlined, 'call'.tr(), () => placeCall(context, ref, g.number, accountId: last?.accountId, name: title == g.number ? null : title), danger: false),
+      (Icons.chat_bubble_outline, 'message'.tr(), () => _openChat(g.number, title), danger: false),
+      (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: g.number))), danger: false),
+      if (blocked)
+        (Icons.check_circle_outline, 'unblock'.tr(), () => setNumberBlocked(messenger, settings, g.number, false), danger: false)
+      else
+        (Icons.block, 'blockNumber'.tr(), () => setNumberBlocked(messenger, settings, g.number, true), danger: true),
+      if (g.calls.isNotEmpty) (Icons.delete_outline, 'delete'.tr(), () => _delete(g), danger: true),
+    ]));
+  }
 }
 
 /// A day's date over its rows, pinned at the top while they scroll by.
@@ -808,7 +826,7 @@ class _Strip extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         physics: const NeverScrollableScrollPhysics(),
         child: Row(spacing: 4, children: [
-          if (hidden > 0) _Chip(text: '+$hidden', fg: t.text2, bg: t.surface2),
+          if (hidden > 0) _Chip(text: ltrIsolate('+$hidden'), fg: t.text2, bg: t.surface2), // "+3", not "3+", in Arabic
           for (final c in shown) _callChip(t, c),
           if (message != null)
             ConstrainedBox(
@@ -929,19 +947,9 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
     Navigator.of(widget.outer).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: c.number, title: c.title)));
   }
 
-  /// Blocks (or unblocks) the number, says so, and offers to undo it.
   void _setBlocked(bool block) {
     Navigator.pop(context);
-    final s = ref.read(settingsProvider);
-    final before = s.blocked;
-    s.blocked = block ? {...before, c.number} : before.where((n) => n != c.number).toSet();
-    final n = ltrIsolate(c.number);
-    ScaffoldMessenger.of(widget.outer)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(block ? 'numberBlocked'.tr(namedArgs: {'n': n}) : 'numberUnblocked'.tr(namedArgs: {'n': n})),
-        action: SnackBarAction(label: 'undo'.tr(), onPressed: () => s.blocked = before),
-      ));
+    setNumberBlocked(ScaffoldMessenger.of(widget.outer), ref.read(settingsProvider), c.number, block);
   }
 
   void _delete() {
@@ -962,6 +970,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
     final t = context.t;
     final manyAccounts = ref.watch(accountsProvider).accounts.length > 1;
     final blocked = ref.watch(settingsProvider).blocked.contains(c.number);
+    final contacts = ref.watch(contactsProvider);
     final missed = c.result == CallResult.missed;
     final sub = [
       if (c.number != c.title) c.number,
@@ -1003,14 +1012,19 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
                 child: PopupMenuButton<int>(
                   tooltip: 'more'.tr(),
                   icon: Icon(Icons.more_horiz, color: t.text),
-                  onSelected: (v) => Clipboard.setData(ClipboardData(
-                    text: v == 0
-                        ? c.number
-                        : ['${c.title} · ${c.number}', for (final (k, val) in callInfoRows(c)) '$k: $val'].join('\n'),
-                  )),
+                  onSelected: (v) => v == 2
+                      ? unawaited(saveToContacts(context, contacts, c.number, suggested: c.name))
+                      : Clipboard.setData(ClipboardData(
+                          text: v == 0
+                              ? c.number
+                              : ['${c.title} · ${c.number}', for (final (k, val) in callInfoRows(c)) '$k: $val'].join('\n'),
+                        )),
                   itemBuilder: (_) => [
                     PopupMenuItem(value: 0, child: menuRow(context, Icons.copy, 'copyNumber'.tr())),
                     PopupMenuItem(value: 1, child: menuRow(context, Icons.description_outlined, 'copyCallDetails'.tr())),
+                    // A number not saved yet, as from the Contacts tab.
+                    if (contacts.nameFor(c.number).isEmpty)
+                      PopupMenuItem(value: 2, child: menuRow(context, Icons.person_add_alt, saveToContactsLabel())),
                   ],
                 ),
               ),

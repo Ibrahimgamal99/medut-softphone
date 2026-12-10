@@ -147,7 +147,7 @@ void main() {
     expect(find.text('01009876543'), findsOneWidget);
     // Four missed calls, all owed: the last two as chips, the rest as +2.
     expect(find.text('4'), findsOneWidget);
-    expect(find.text('+2'), findsOneWidget);
+    expect(find.text('\u2066+2\u2069'), findsOneWidget); // kept "+2" in Arabic too
     expect(find.byIcon(Icons.call_missed), findsNWidgets(2));
     // Sara's row carries her message.
     expect(find.text('Sent the contract'), findsOneWidget);
@@ -207,6 +207,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(_settings.blocked, isEmpty);
     expect(find.textContaining('is unblocked'), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(ActivityScreen))).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    // A number not in the contacts can be saved from its call's ⋯ menu.
+    await tester.tap(find.text('Reception'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save to phone contacts'), findsOneWidget);
+    expect(find.byIcon(Icons.person_add_alt), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10)); // the menu
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(180, 20)); // the sheet
+    await tester.pumpAndSettle();
+
+    // Long-press a row (a phone): the menu, Block included.
+    await tester.longPress(find.text('Reception'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy number'), findsOneWidget);
+    await tester.tap(find.text('Block number'));
+    await tester.pumpAndSettle();
+    expect(_settings.blocked, {'220'});
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(_settings.blocked, isEmpty);
     ScaffoldMessenger.of(tester.element(find.byType(ActivityScreen))).removeCurrentSnackBar();
     await tester.pumpAndSettle();
 
