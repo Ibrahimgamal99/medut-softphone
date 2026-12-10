@@ -20,8 +20,6 @@ class MedutPhoneApp extends ConsumerStatefulWidget {
 }
 
 class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindingObserver {
-  bool _sentToNative = false;
-
   @override
   void initState() {
     super.initState();
@@ -43,8 +41,6 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
   @override
   void didChangeLocales(List<Locale>? locales) => phoneLanguageChanged(context);
 
-  String? _trayLanguage;
-
   bool _isDark(String mode) =>
       mode == 'dark' ||
       (mode == 'system' && SchedulerBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
@@ -57,18 +53,12 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
     final rtl = isRtlLanguage(language);
     final dark = _isDark(settings.themeMode);
 
-    // The native call screens follow the app's theme and language (and get
-    // the translations once they have loaded, on the first build).
-    final changed = !_sentToNative || sip.isDark() != dark || sip.isRtl() != rtl;
-    _sentToNative = true;
+    // The native call screens follow the app's theme (their words: see
+    // _Translated, as the translations have not loaded yet here).
+    final changed = sip.isDark() != dark || sip.isRtl() != rtl;
     sip.isDark = () => _isDark(ref.read(settingsProvider).themeMode);
     sip.isRtl = () => rtl;
     if (changed) WidgetsBinding.instance.addPostFrameCallback((_) => sip.refreshNative());
-    // The tray menu is not a widget: rebuild it in the new language.
-    if (isDesktop && _trayLanguage != language) {
-      _trayLanguage = language;
-      WidgetsBinding.instance.addPostFrameCallback((_) => DesktopShell.instance.refreshTray());
-    }
 
     return MaterialApp(
       title: 'Medut',
@@ -84,11 +74,46 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
       supportedLocales: context.supportedLocales,
       localizationsDelegates: context.localizationDelegates,
       // Desktop: the call screen and the ringing card around the app.
-      builder: isDesktop ? (context, child) => DesktopFrame(child: child ?? const SizedBox.shrink()) : null,
+      builder: (context, child) {
+        final app = _Translated(child: child ?? const SizedBox.shrink());
+        return isDesktop ? DesktopFrame(child: app) : app;
+      },
       navigatorObservers: [if (isDesktop) DesktopFrame.pages],
       home: const _Root(),
     );
   }
+}
+
+/// Under the app's Localizations, so the translations have loaded (they load
+/// after MedutPhoneApp builds): the words for what is not a Flutter widget
+/// (the call screens, the tray menu) are sent from here, at start and on
+/// every language change, Arabic to Farsi included.
+class _Translated extends ConsumerStatefulWidget {
+  const _Translated({required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<_Translated> createState() => _TranslatedState();
+}
+
+class _TranslatedState extends ConsumerState<_Translated> {
+  Locale? _sent;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final locale = Localizations.localeOf(context);
+    if (locale == _sent) return;
+    _sent = locale;
+    final sip = ref.read(sipProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      sip.refreshNative();
+      if (isDesktop) DesktopShell.instance.refreshTray();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// No account yet: Sign in. Saving one switches to the tabs, and deleting the

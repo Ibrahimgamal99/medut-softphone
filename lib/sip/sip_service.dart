@@ -233,7 +233,21 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     };
   }
 
-  Future<void> pushConfig() async => _bridge.setConfig(await nativeConfig());
+  /// Sends the settings. A send still waiting on the file system when a newer
+  /// one starts is dropped: at start-up the first send (before the
+  /// translations load, and copying the ringtone out) could land last and put
+  /// the call screen back in English. A dropped send waits for the newer one.
+  Future<void> pushConfig() {
+    final seq = ++_configSeq;
+    return _configSent = () async {
+      final config = await nativeConfig();
+      if (seq == _configSeq) return _bridge.setConfig(config);
+      await _configSent;
+    }();
+  }
+
+  int _configSeq = 0;
+  Future<void>? _configSent;
 
   /// A file-system answer, or [fallback] where there is no file system (tests).
   static Future<T> _orElse<T>(Future<T> Function() f, T fallback) async {
