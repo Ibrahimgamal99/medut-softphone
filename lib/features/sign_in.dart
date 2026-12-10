@@ -412,7 +412,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   Future<void> _import() async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
+    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
     final path = r?.files.single.path;
     if (path == null || !mounted) return;
     final text = await File(path).readAsString();

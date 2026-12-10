@@ -493,7 +493,7 @@ class _PersonRow extends ConsumerWidget {
 
 /// Desktop: adds the people in a .vcf or .csv the user picks, and says how many.
 Future<void> importContacts(BuildContext context, ContactsService contacts) async {
-  final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['vcf', 'vcard', 'csv']);
+  final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['vcf', 'vcard', 'csv']);
   final path = r?.files.single.path;
   if (path == null) return;
   int? n;
@@ -847,7 +847,11 @@ Future<bool> saveToContacts(BuildContext context, ContactsService contacts, Stri
     await contacts.saveContact(name, number);
     return true;
   }
-  await FlutterContacts.openExternalInsert(Contact(phones: [Phone(number)]));
+  try {
+    await FlutterContacts.native.showCreator(contact: Contact(phones: [Phone(number: number)]));
+  } on PlatformException {
+    return false; // no contacts app to open
+  }
   await contacts.load();
   return true;
 }

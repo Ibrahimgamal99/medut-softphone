@@ -44,7 +44,7 @@ Future<void> openPath(String path) async {
 /// Desktop "Share" for an export: asks where to save [contents] as [name],
 /// writes it, and shows it in its folder. False when the user cancelled.
 Future<bool> saveTextAs(String name, String contents) async {
-  final path = await FilePicker.platform.saveFile(fileName: name);
+  final path = await FilePicker.saveFile(fileName: name);
   if (path == null) return false;
   await File(path).writeAsString(contents);
   await showInFolder(path);

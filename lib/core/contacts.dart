@@ -44,15 +44,18 @@ class ContactsService extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      permitted = await FlutterContacts.requestPermission(readonly: true);
+      // Read only; iOS's "limited" access counts as allowed.
+      await FlutterContacts.permissions.request(PermissionType.read);
+      permitted = await FlutterContacts.permissions.has(PermissionType.read);
       if (!permitted) {
         notifyListeners();
         return;
       }
-      final list = await FlutterContacts.getContacts(withProperties: true);
+      // Names come with every contact; ask for the numbers only.
+      final list = await FlutterContacts.getAll(properties: {ContactProperty.phone});
       _set(list
           .where((c) => c.phones.isNotEmpty)
-          .map((c) => PhoneContact(c.displayName, c.phones.map((p) => p.number).toList())));
+          .map((c) => PhoneContact(c.displayName ?? '', c.phones.map((p) => p.number).toList())));
     } catch (_) {
       // No address book on this platform / build.
     }

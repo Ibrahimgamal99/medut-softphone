@@ -750,7 +750,7 @@ class _RingtoneScreenState extends ConsumerState<RingtoneScreen> {
   }
 
   Future<void> _pickFile() async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.audio);
+    final r = await FilePicker.pickFiles(type: FileType.audio);
     final path = r?.files.single.path;
     if (path == null) return;
     final ext = path.contains('.') ? path.split('.').last : 'm4a';
@@ -1048,7 +1048,7 @@ class _RecordingFolderSheet extends ConsumerWidget {
     final s = ref.watch(settingsProvider);
 
     Future<void> pickCustom() async {
-      final dir = await FilePicker.platform.getDirectoryPath();
+      final dir = await FilePicker.getDirectoryPath();
       if (dir == null) return;
       // The recorder writes the file natively, so the folder must be
       // writable as a plain path; test before switching to it.
