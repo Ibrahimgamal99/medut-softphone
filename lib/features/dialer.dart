@@ -374,10 +374,12 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                 ),
               ),
       ),
-      // Matches above the number, then the number and who it is. A long
-      // press around the number pastes; on it, the field's own menu does.
+      // Matches above the number, then the number and who it is, then the
+      // keys. A long press around the number pastes; on it, the field's own
+      // menu does. The keys give way to the lines above (offline, the battery
+      // card) so one whole match still fits; they never move while typing.
       Expanded(
-        child: Column(children: [
+        child: LayoutBuilder(builder: (context, box) => Column(children: [
           Expanded(
             child: matches.isEmpty
                 ? GestureDetector(onLongPress: _paste, behavior: HitTestBehavior.opaque)
@@ -428,16 +430,21 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
             ),
           ),
           const SizedBox(height: 10),
-        ]),
-      ),
-      _Keypad(
-        onKey: _press,
-        onCall: _call,
-        onBackspace: _number.isEmpty ? null : _backspace,
-        onClear: _clear,
+          _Keypad(
+            onKey: _press,
+            onCall: _call,
+            onBackspace: _number.isEmpty ? null : _backspace,
+            onClear: _clear,
+            maxKey: _Keypad.keyFor(box.maxHeight - _aboveKeys),
+          ),
+        ])),
       ),
     ]);
   }
+
+  /// Above the keys: one match row (56 + the list's 8), the number (62),
+  /// the gap, the name line and the gap under it.
+  static const _aboveKeys = 64.0 + 62 + 6 + 32 + 10;
 
   /// Name (and presence colour) for what is typed: a watched colleague or a contact.
   (String, Color?)? _matchFor(String number) {
@@ -590,10 +597,18 @@ class _AccountPill extends StatelessWidget {
 /// Round keys sized to the screen (smaller phones get smaller keys rather
 /// than a squeezed number area), then call and backspace.
 class _Keypad extends StatelessWidget {
-  const _Keypad({required this.onKey, required this.onCall, required this.onBackspace, required this.onClear});
+  const _Keypad(
+      {required this.onKey, required this.onCall, required this.onBackspace, required this.onClear, this.maxKey = double.infinity});
   final ValueChanged<String> onKey;
   final VoidCallback onCall;
   final VoidCallback? onBackspace, onClear;
+
+  /// The largest key that leaves the room it was given.
+  final double maxKey;
+
+  /// The key that makes the keypad [height] tall: four rows of keys with
+  /// their gaps (1.17 each), the call row (1.04) and 12 under it.
+  static double keyFor(double height) => (height - 12) / (4 * 1.17 + 1.04);
 
   static const _keys = [
     ('1', ''), ('2', 'ABC'), ('3', 'DEF'), ('4', 'GHI'), ('5', 'JKL'), ('6', 'MNO'),
@@ -604,7 +619,7 @@ class _Keypad extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     return LayoutBuilder(builder: (context, box) {
-      final size = math.min((box.maxWidth - 48) / 3.76, MediaQuery.sizeOf(context).height * 0.092).clamp(54.0, 78.0);
+      final size = [(box.maxWidth - 48) / 3.76, MediaQuery.sizeOf(context).height * 0.092, maxKey].reduce(math.min).clamp(54.0, 78.0);
       final gap = size * 0.38;
       // 1 2 3 from the left in every language, as on any phone's keypad.
       Widget row(List<Widget> cells) => Row(mainAxisAlignment: MainAxisAlignment.center, textDirection: ui.TextDirection.ltr, children: [

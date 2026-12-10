@@ -53,7 +53,8 @@ void main() {
       {RegStatus status = RegStatus.registered,
       VoidCallback? onClose,
       List<CallRecord> history = const [],
-      ValueNotifier<int>? tab}) async {
+      ValueNotifier<int>? tab,
+      double above = 0}) async {
     final settings = await AppSettings.load();
     final db = _FakeDb()..records = history;
     sip = SipService(store: store, settings: settings, db: db);
@@ -74,7 +75,10 @@ void main() {
         home: Scaffold(
           body: SafeArea(
             child: tab == null
-                ? DialerScreen(addCallMode: ValueNotifier(false), onClose: onClose)
+                ? Column(children: [
+                    SizedBox(height: above),
+                    Expanded(child: DialerScreen(addCallMode: ValueNotifier(false), onClose: onClose)),
+                  ])
                 // The desktop's tabs: the keypad first, another tab in front.
                 : ValueListenableBuilder<int>(
                     valueListenable: tab,
@@ -161,6 +165,21 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(where(), before);
   });
+
+  // A phone (412×891) whose keypad tab also shows lines above it (offline,
+  // the battery card) and the tab bar: the keys give way, the best match
+  // shows whole.
+  for (final above in const [120.0, 200.0, 260.0]) {
+    testWidgets('${above.toInt()} px taken above the keypad: the keys make room for one whole match', (tester) async {
+      await pump(tester, const Size(412, 891), status: RegStatus.failed, history: [called('204', 'Sara')], above: above);
+      await keys(tester, '20');
+      expect(tester.takeException(), isNull);
+      final list = tester.getRect(find.byType(ListView));
+      final row = tester.getRect(find.ancestor(of: find.text('Sara'), matching: find.byType(InkWell)).first);
+      expect(row.top, greaterThanOrEqualTo(list.top - 0.5));
+      expect(row.bottom, lessThanOrEqualTo(list.bottom + 0.5));
+    });
+  }
 
   testWidgets('Arabic-Indic and Persian digits come out as 0-9', (tester) async {
     await pump(tester, const Size(412, 915));
