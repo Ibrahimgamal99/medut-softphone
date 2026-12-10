@@ -135,7 +135,11 @@ class _AccountSheet extends ConsumerWidget {
                   ]),
                 ),
                 if (status == RegStatus.failed)
-                  TextButton(onPressed: () => sip.retryNow(a.id), child: Text('retryNow'.tr()))
+                  TextButton.icon(
+                    onPressed: () => sip.retryNow(a.id),
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: Text('retryNow'.tr()),
+                  )
                 else if (selected)
                   Icon(Icons.check_circle, color: t.accentText),
               ]),

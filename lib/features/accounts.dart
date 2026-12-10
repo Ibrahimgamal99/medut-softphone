@@ -116,15 +116,17 @@ class _AccountCard extends ConsumerWidget {
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
             if (rt!.sipCode == 401 || rt!.sipCode == 403)
-              FilledButton(
+              FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: t.danger, foregroundColor: Colors.white, shape: const StadiumBorder()),
                 onPressed: onEdit,
-                child: Text('updatePassword'.tr()),
+                icon: const Icon(Icons.key, size: 18),
+                label: Text('updatePassword'.tr()),
               ),
-            OutlinedButton(
+            OutlinedButton.icon(
               style: OutlinedButton.styleFrom(shape: const StadiumBorder(), side: BorderSide(color: t.border), foregroundColor: t.text),
               onPressed: () => ref.read(sipProvider).retryNow(cfg.id),
-              child: Text('retryNow'.tr()),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: Text('retryNow'.tr()),
             ),
           ]),
         ],

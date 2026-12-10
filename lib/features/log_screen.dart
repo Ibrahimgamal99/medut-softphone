@@ -13,6 +13,7 @@ import '../desktop/desktop_files.dart';
 import '../sip/native_bridge.dart';
 import '../sip/sip_service.dart';
 import '../ui/widgets.dart';
+import '../ui/panels.dart' show menuRow;
 
 /// How bad a log line reads: a failure, a warning (retrying, reconnecting),
 /// or nothing to worry about.
@@ -153,8 +154,8 @@ class _LogScreenState extends ConsumerState<LogScreen> {
             tooltip: 'more'.tr(),
             onSelected: (v) => v == 0 ? _copy(shown) : _clear(sip),
             itemBuilder: (_) => [
-              PopupMenuItem(value: 0, enabled: shown.isNotEmpty, child: Text('copy'.tr())),
-              PopupMenuItem(value: 1, child: Text('clearLog'.tr())),
+              PopupMenuItem(value: 0, enabled: shown.isNotEmpty, child: menuRow(context, Icons.copy, 'copy'.tr())),
+              PopupMenuItem(value: 1, child: menuRow(context, Icons.delete_outline, 'clearLog'.tr(), danger: true)),
             ],
           ),
         ],
@@ -249,7 +250,11 @@ class _AccountRow extends StatelessWidget {
                 maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: color)),
           ]),
         ),
-        TextButton(onPressed: rt.status == RegStatus.registering ? null : onRetry, child: Text('retryNow'.tr())),
+        TextButton.icon(
+          onPressed: rt.status == RegStatus.registering ? null : onRetry,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: Text('retryNow'.tr()),
+        ),
       ]),
     );
   }
