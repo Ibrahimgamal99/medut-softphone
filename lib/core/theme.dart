@@ -207,10 +207,13 @@ ThemeData buildTheme(Tokens tk, {required String language}) {
       backgroundColor: tk.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
     ),
+    // The bar is the theme turned around (light on a dark app), so Undo and
+    // the like take the other theme's accent to stand out on it.
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: tk.text,
       contentTextStyle: TextStyle(color: tk.bg),
+      actionTextColor: (tk.bg.computeLuminance() < 0.5 ? Tokens.light : Tokens.darkTokens).accentText,
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: tk.bg,
