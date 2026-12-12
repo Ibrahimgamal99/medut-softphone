@@ -5,12 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ui/panels.dart';
-import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
 import '../sip/sip_service.dart';
+import '../core/accounts.dart';
+import '../ui/widgets.dart';
+import 'accounts.dart';
 import 'contacts_screen.dart' show StatusRulesScreen;
+import 'sign_in.dart';
 import 'status_codes.dart';
 
 /// Your status: Available, Ready, Do not disturb — a label, a
@@ -23,151 +26,215 @@ import 'status_codes.dart';
 
 /// `4:07`, or `1:02:09` past an hour.
 String _elapsed(Duration d) {
+  // A day or more reads as days ("35 days"), not 843:31:09.
+  if (d.inDays >= 1) return 'daysSince'.plural(d.inDays);
   String two(int v) => v.toString().padLeft(2, '0');
   final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
 }
 
-/// The status pill: icon, status, how long, and a
-/// chevron; tap for the status sheet. While the default account is not
-/// registered it says so instead, and a tap retries.
-class StatusPill extends ConsumerStatefulWidget {
-  const StatusPill({super.key, this.compact = false});
+/// You, as the app shows it everywhere: your status and how your accounts
+/// are doing, for the avatar and the sheet behind it.
+class _Me {
+  _Me(this.name, this.account, this.status, this.trouble, this.othersDown);
 
-  /// For a crowded header: short label, no timer; while not connected, the
-  /// icon alone (the line under the header says it in words).
-  final bool compact;
+  /// The default account's display name (or its user), '' with no account.
+  final String name;
+  final SipAccountConfig? account;
+  final MyStatus status;
 
-  @override
-  ConsumerState<StatusPill> createState() => _StatusPillState();
-}
+  /// The default account is not registered: reconnecting (or registering) or failed.
+  final RegStatus? trouble;
 
-class _StatusPillState extends ConsumerState<StatusPill> with SingleTickerProviderStateMixin {
-  late final Timer _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-    if (mounted) setState(() {});
-  });
+  /// Other accounts reconnecting or failed.
+  final int othersDown;
 
-  /// Turns the reconnect icon while it reconnects.
-  late final _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+  static bool _down(RegStatus? s) => s == RegStatus.failed || s == RegStatus.reconnecting || s == RegStatus.registering;
 
-  @override
-  void initState() {
-    super.initState();
-    _tick;
-  }
-
-  @override
-  void dispose() {
-    _tick.cancel();
-    _spin.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.t;
+  static _Me of(WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final sip = ref.watch(sipProvider);
-    final def = ref.watch(accountsProvider).defaultAccount;
-    final rt = def == null ? null : sip.runtimes[def.id];
-    final narrow = MediaQuery.sizeOf(context).width < 360;
+    final store = ref.watch(accountsProvider);
+    final def = store.defaultAccount ?? store.shownAccount;
+    final defStatus = def == null ? null : sip.runtimes[def.id]?.status;
+    final others = store.accounts.where((a) => a.enabled && a.id != def?.id && _down(sip.runtimes[a.id]?.status)).length;
+    final name = def == null ? '' : (def.displayName.isNotEmpty ? def.displayName : def.user);
+    return _Me(name, def, settings.effectiveStatus(), _down(defStatus) && def!.enabled ? defStatus : null, others);
+  }
 
-    final String label;
-    final Color color;
-    final IconData icon;
-    String time = '';
-    VoidCallback onTap = () => showStatusSheet(context);
-    final down = rt != null && rt.status != RegStatus.registered && rt.status != RegStatus.off;
-    if (down) {
-      final failed = rt.status == RegStatus.failed;
-      label = failed ? 'notConnected'.tr() : 'regReconnecting'.tr();
-      color = failed ? t.danger : t.warn;
-      icon = failed ? Icons.error_outline : Icons.sync;
-      onTap = () => sip.retryNow(def!.id);
-    } else {
-      final s = settings.effectiveStatus();
-      final look = statusLook(t, s);
-      label = widget.compact && s == MyStatus.dnd ? 'statusDndShort'.tr() : look.$1;
-      color = look.$2;
-      icon = look.$3;
-      final since = settings.statusSince;
-      if (!widget.compact && since.millisecondsSinceEpoch > 0 && s == settings.status) {
-        time = _elapsed(DateTime.now().difference(since));
-      }
+  bool get failed => trouble == RegStatus.failed;
+  bool get reconnecting => trouble != null && !failed;
+
+  /// The ring: trouble with the default account over your status.
+  Color ring(Tokens t) => failed ? t.danger : (reconnecting ? t.warn : statusLook(t, status).$2);
+
+  /// In words: "Ready", or what is wrong with the default account.
+  String word(Tokens t) => failed ? 'notConnected'.tr() : (reconnecting ? 'regReconnecting'.tr() : statusLook(t, status).$1);
+}
+
+/// Your avatar: one control for you, in place of an account pill and a
+/// status pill side by side. The ring is your status (Ready green, Available
+/// blue, Do not disturb red); trouble with the default account takes it over
+/// (reconnecting turns amber and spins, failed is red with "!"); any other
+/// account reconnecting or failed adds an amber dot. Each state has its own
+/// badge shape too, so colour is never the only sign. Tap for [showMeSheet];
+/// [onAccount] gets the account picked there to call from (the keypad).
+/// [withName] (a computer's wider header) puts your name and status beside it.
+class MeAvatar extends ConsumerWidget {
+  const MeAvatar({super.key, this.size = 40, this.withName = false, this.callFromId, this.onAccount, this.tappable = true});
+  final double size;
+  final bool withName;
+  final String? callFromId;
+  final ValueChanged<String>? onAccount;
+
+  /// Off for the copy inside the sheet itself.
+  final bool tappable;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.t;
+    final me = _Me.of(ref);
+    final ring = me.ring(t);
+    final word = me.word(t);
+    final still = MediaQuery.disableAnimationsOf(context);
+    final badge = size * 0.42;
+    final (IconData? glyph, Color ink) = me.failed
+        ? (Icons.priority_high, Colors.white)
+        : me.reconnecting
+            ? (Icons.sync, t.dark ? const Color(0xFF1A1205) : Colors.white)
+            : switch (me.status) {
+                MyStatus.ready => (Icons.check, t.onSuccess),
+                MyStatus.available => (null, Colors.white),
+                MyStatus.dnd => (Icons.remove, Colors.white),
+              };
+    final avatar = SizedBox(
+      width: size + 8,
+      height: size + 8,
+      child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+        if (me.reconnecting)
+          SizedBox.expand(child: CircularProgressIndicator(strokeWidth: 2.5, color: ring, value: still ? 0.75 : null))
+        else
+          Container(decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: ring, width: 2.5))),
+        Avatar(me.name.isEmpty ? '?' : me.name, size: size, wholeNumber: true),
+        PositionedDirectional(
+          end: -1,
+          bottom: -1,
+          child: Container(
+            width: badge,
+            height: badge,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: ring, shape: BoxShape.circle, border: Border.all(color: t.bg, width: 2)),
+            child: glyph == null
+                ? Container(width: badge * 0.3, height: badge * 0.3, decoration: BoxDecoration(color: ink, shape: BoxShape.circle))
+                : Icon(glyph, size: badge * 0.62, color: ink),
+          ),
+        ),
+        if (me.othersDown > 0)
+          PositionedDirectional(
+            end: 0,
+            top: 0,
+            child: Container(
+              width: size * 0.3,
+              height: size * 0.3,
+              decoration: BoxDecoration(color: t.warn, shape: BoxShape.circle, border: Border.all(color: t.bg, width: 2)),
+            ),
+          ),
+      ]),
+    );
+    if (!tappable) return avatar;
+
+    final account = me.account;
+    final label = [
+      'you'.tr(),
+      if (me.name.isNotEmpty) me.name,
+      word,
+      if (me.othersDown > 0) 'accountsDown'.plural(me.othersDown),
+    ].join(', ');
+    void open() {
+      // Not connected: tapping tries again at once, and the sheet shows how it goes.
+      if (me.failed && account != null) ref.read(sipProvider).retryNow(account.id);
+      unawaited(showMeSheet(context, callFromId: callFromId).then((id) {
+        if (id != null) onAccount?.call(id);
+      }));
     }
 
-    final spinning = icon == Icons.sync && !MediaQuery.disableAnimationsOf(context);
-    if (spinning && !_spin.isAnimating) {
-      _spin.repeat();
-    } else if (!spinning && _spin.isAnimating) {
-      _spin.reset();
+    if (!withName) {
+      return Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          child: InkResponse(onTap: open, radius: size * 0.75, child: avatar),
+        ),
+      );
     }
-    final iconOnly = widget.compact && down;
-    final glyph = RotationTransition(turns: _spin, child: Icon(icon, size: iconOnly ? 18 : 16, color: color));
-
     return Semantics(
       button: true,
-      label: iconOnly ? label : 'yourStatus'.tr(),
+      label: label,
+      excludeSemantics: true,
       child: Material(
-        color: color.withValues(alpha: 0.13),
-        shape: StadiumBorder(side: BorderSide(color: color.withValues(alpha: 0.34))),
+        color: t.surface,
+        shape: StadiumBorder(side: BorderSide(color: t.border)),
         child: InkWell(
           customBorder: const StadiumBorder(),
-          onTap: onTap,
-          child: iconOnly
-              ? Tooltip(
-                  message: label,
-                  child: SizedBox(height: 34, width: 40, child: Center(child: glyph)),
-                )
-              : Container(
-                  height: 34,
-                  padding: const EdgeInsetsDirectional.only(start: 10, end: 6),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    glyph,
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: widget.compact ? 84 : (narrow ? 96 : 132)),
-                      child: Text(label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: captionSpacing(label, 0.3), color: color)),
-                    ),
-                    if (time.isNotEmpty) ...[
-                      const SizedBox(width: 7),
-                      Text(time,
-                          style: mono(context, size: 12, weight: FontWeight.w600, color: t.text.withValues(alpha: 0.75))),
-                    ],
-                    Icon(Icons.keyboard_arrow_down, size: 18, color: color),
-                  ]),
-                ),
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(2, 2, 8, 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              avatar,
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(me.name.isEmpty ? 'you'.tr() : me.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: word, style: TextStyle(color: ring, fontWeight: FontWeight.w600)),
+                      if (account != null) TextSpan(text: ' · ${account.label}', style: TextStyle(color: t.text2)),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ]),
+              ),
+              Icon(Icons.keyboard_arrow_down, size: 18, color: t.text2),
+            ]),
+          ),
         ),
       ),
     );
   }
 }
 
-Future<void> showStatusSheet(BuildContext context) => showPickerPanel<void>(
+/// The sheet behind your avatar: you, your status (Ready, Available, Do not
+/// disturb; each dials its feature codes on the PBX), every account with how
+/// it is registered and Retry, and Add account. Opened from the keypad
+/// ([callFromId] set) a tap on an account picks it to call from and pops its id.
+Future<String?> showMeSheet(BuildContext context, {String? callFromId}) => showPickerPanel<String>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (_) => const _StatusSheet(),
+      builder: (_) => _MeSheet(callFromId: callFromId),
     );
 
-/// The status sheet: whether the softphone is registered, then Ready,
-/// Silent and Do not disturb; each dials its feature codes on the PBX.
-class _StatusSheet extends ConsumerWidget {
-  const _StatusSheet();
+class _MeSheet extends ConsumerWidget {
+  const _MeSheet({this.callFromId});
+  final String? callFromId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.t;
     final settings = ref.watch(settingsProvider);
     final sip = ref.watch(sipProvider);
-    final def = ref.watch(accountsProvider).defaultAccount;
-    final registered = def != null && sip.runtimes[def.id]?.status == RegStatus.registered;
+    final accounts = ref.watch(accountsProvider).accounts.where((a) => a.enabled).toList();
+    final me = _Me.of(ref);
     final current = settings.status;
     final nav = Navigator.of(context);
+    final picking = callFromId != null;
 
     Widget option(MyStatus s, String help) {
       final (label, color, icon) = statusLook(t, s);
@@ -186,42 +253,84 @@ class _StatusSheet extends ConsumerWidget {
       );
     }
 
+    Widget link(IconData icon, String title, Widget page, {String? subtitle}) => ListTile(
+          leading: Icon(icon, color: t.text2),
+          title: Text(title),
+          subtitle: subtitle == null ? null : Text(subtitle, style: TextStyle(fontSize: 12.5, color: t.text2)),
+          trailing: Icon(Icons.chevron_right, color: t.text2),
+          onTap: () {
+            nav.pop();
+            nav.push(MaterialPageRoute(builder: (_) => page));
+          },
+        );
+
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 8),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ListTile(
-            leading: Icon(registered ? Icons.cloud_done_outlined : Icons.cloud_off, color: registered ? t.success : t.danger),
-            title: Text('softphone'.tr(), style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(
-              [if (def != null) def.label, registered ? 'registered'.tr() : 'notRegistered'.tr()].join(' · '),
-              style: TextStyle(fontSize: 12.5, color: registered ? t.success : t.danger),
+            leading: const MeAvatar(size: 44, tappable: false),
+            title: Text(me.name.isEmpty ? 'you'.tr() : me.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            subtitle: StreamBuilder<void>(
+              stream: Stream.periodic(const Duration(seconds: 1)),
+              builder: (_, _) {
+                final since = settings.statusSince;
+                final time = me.trouble == null && since.millisecondsSinceEpoch > 0 && me.status == current
+                    ? ' · ${_elapsed(DateTime.now().difference(since))}'
+                    : '';
+                return Text.rich(TextSpan(children: [
+                  TextSpan(text: me.word(t), style: TextStyle(color: me.ring(t), fontWeight: FontWeight.w600)),
+                  if (time.isNotEmpty) TextSpan(text: time, style: mono(context, size: 12.5)),
+                  if (me.othersDown > 0) TextSpan(text: '\n${'accountsDown'.plural(me.othersDown)}', style: TextStyle(color: t.warn)),
+                ]));
+              },
             ),
           ),
           Divider(height: 1, color: t.border),
-          option(MyStatus.available, 'helpAvailable'.tr()),
           option(MyStatus.ready, 'helpReady'.tr()),
+          option(MyStatus.available, 'helpAvailable'.tr()),
           option(MyStatus.dnd, 'helpDnd'.tr()),
           Divider(height: 1, color: t.border),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 0),
+            child: SectionLabel(picking ? 'callFrom'.tr() : 'tabAccounts'.tr()),
+          ),
+          for (final a in accounts)
+            Builder(builder: (context) {
+              final rt = sip.runtimes[a.id];
+              final status = rt?.status ?? RegStatus.registering;
+              final down = status == RegStatus.failed || status == RegStatus.reconnecting;
+              return ListTile(
+                leading: Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Dot(regColor(t, status), size: 11)),
+                minLeadingWidth: 20,
+                title: Text('${a.label} · ${a.user}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(regText(rt), style: mono(context, size: 11.5, color: regColor(t, status))),
+                trailing: down
+                    ? TextButton(onPressed: () => sip.retryNow(a.id), child: Text('retryNow'.tr()))
+                    : (picking && a.id == callFromId ? Icon(Icons.check_circle, color: t.accentText) : null),
+                onTap: () {
+                  if (picking) {
+                    nav.pop(a.id);
+                  } else {
+                    nav.pop();
+                    nav.push(MaterialPageRoute(builder: (_) => const AccountsScreen()));
+                  }
+                },
+              );
+            }),
           ListTile(
-            leading: Icon(Icons.schedule, color: t.text2),
-            title: Text('statusRules'.tr()),
-            trailing: Icon(Icons.chevron_right, color: t.text2),
+            leading: Padding(padding: const EdgeInsetsDirectional.only(start: 2), child: Icon(Icons.add, color: t.accentText)),
+            minLeadingWidth: 20,
+            title: Text('addAccount'.tr(), style: TextStyle(fontWeight: FontWeight.w700, color: t.accentText)),
             onTap: () {
               nav.pop();
-              nav.push(MaterialPageRoute(builder: (_) => const StatusRulesScreen()));
+              nav.push(MaterialPageRoute(builder: (_) => const SignInScreen(another: true)));
             },
           ),
-          ListTile(
-            leading: Icon(Icons.dialpad, color: t.text2),
-            title: Text('statusCodes'.tr()),
-            subtitle: Text('statusCodesSub'.tr(), style: TextStyle(fontSize: 12.5, color: t.text2)),
-            trailing: Icon(Icons.chevron_right, color: t.text2),
-            onTap: () {
-              nav.pop();
-              nav.push(MaterialPageRoute(builder: (_) => const StatusCodesScreen()));
-            },
-          ),
+          Divider(height: 1, color: t.border),
+          link(Icons.schedule, 'statusRules'.tr(), const StatusRulesScreen()),
+          link(Icons.dialpad, 'statusCodes'.tr(), const StatusCodesScreen(), subtitle: 'statusCodesSub'.tr()),
+          link(Icons.dns_outlined, 'manageAccounts'.tr(), const AccountsScreen()),
         ]),
       ),
     );

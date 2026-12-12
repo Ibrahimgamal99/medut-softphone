@@ -147,6 +147,14 @@ class AppSettings extends ChangeNotifier {
   set micDevice(String v) => _set('micDevice', v);
   String get speakerDevice => _s('speakerDevice', '');
   set speakerDevice(String v) => _set('speakerDevice', v);
+
+  /// The computer's call volume, dB added to the microphone and the speaker
+  /// (-20..+20, 0 = unchanged), kept for the next call. The phones keep
+  /// theirs in the native engine, whose call screen sets it.
+  double get micGain => _prefs.getDouble('micGain') ?? 0;
+  set micGain(double v) => _set('micGain', v.clamp(-20, 20).toDouble());
+  double get speakerGain => _prefs.getDouble('speakerGain') ?? 0;
+  set speakerGain(double v) => _set('speakerGain', v.clamp(-20, 20).toDouble());
   String get ringDevice => _s('ringDevice', '');
   set ringDevice(String v) => _set('ringDevice', v);
   bool get closeToTray => _b('closeToTray', true);

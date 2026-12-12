@@ -107,6 +107,9 @@ class ActiveCall(
     val createdAt = System.currentTimeMillis()
     var answeredAt = 0L
     var muted = false
+
+    /** The speaker silenced for this call (receive muted), the microphone untouched. */
+    var speakerMuted = false
     var recording = false
     var recordingPath = ""
     var userDeclined = false
@@ -317,12 +320,51 @@ object PhoneEngine {
             Medut.audio.setAecMode(AecMode.entries.getOrElse(config.aecMode) { AecMode.WEBRTC })
             Medut.audio.setNoiseSuppression(config.noiseSuppression)
             Medut.audio.setAutoGainControl(config.autoGain)
+            Medut.audio.setMicGainDb(micGain)
+            Medut.audio.setSpeakerGainDb(speakerGain)
             Medut.audio.setJitterBufferType(JitterBufferType.ADAPTIVE)
             when (config.jitterMode) {
                 "low" -> Medut.audio.setJitterBuffer(20, 150)
                 "robust" -> Medut.audio.setJitterBuffer(60, 500)
             }
         }
+    }
+
+    // ── The call screen's volume and meters ─────────────────────────────────
+
+    /**
+     * dB the SDK adds to the microphone and the speaker (-20..+20, 0 =
+     * unchanged), set from the call screen's sliders and kept here for the
+     * next call: the engine's own, as the screen can run with no Flutter up.
+     */
+    val micGain: Float get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("micGain", 0f)
+    val speakerGain: Float get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("speakerGain", 0f)
+
+    /** Applied at once (a slider moving) and kept. */
+    fun setGains(mic: Float? = null, speaker: Float? = null) {
+        val edit = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        mic?.coerceIn(-20f, 20f)?.let { db ->
+            edit.putFloat("micGain", db)
+            if (sdkUp) runCatching { Medut.audio.setMicGainDb(db) }
+        }
+        speaker?.coerceIn(-20f, 20f)?.let { db ->
+            edit.putFloat("speakerGain", db)
+            if (sdkUp) runCatching { Medut.audio.setSpeakerGainDb(db) }
+        }
+        edit.apply()
+    }
+
+    /**
+     * What the microphone sends and the speaker plays on the call in focus,
+     * dBov (0 = full scale, -127 = silent), for the meters; null without a
+     * call that has audio.
+     */
+    fun levels(): Pair<Float, Float>? {
+        val f = focused ?: return null
+        if (f.phase != Phase.ACTIVE || f.sipCall == null) return null
+        val st = runCatching { f.call.stats() }.getOrNull() ?: return null
+        fun v(x: Float) = if (x.isNaN()) -127f else x
+        return (if (f.muted) -127f else v(st.micLevelDbov)) to (if (f.speakerMuted) -127f else v(st.audioLevelDbov))
     }
 
     /** The PhoneAccount the app registered before the SDK owned Telecom. */
@@ -1297,6 +1339,11 @@ object PhoneEngine {
             "hangup" -> ac?.let { hangup(it) }
             "mute", "unmute" -> ac?.let { setMute(it, name == "mute") }
             "toggleMute" -> ac?.let { setMute(it, !it.muted) }
+            "muteSpeaker", "unmuteSpeaker" -> ac?.let {
+                if (it.sipCall != null) runCatching { it.call.setReceiveMuted(name == "muteSpeaker") }
+                it.speakerMuted = name == "muteSpeaker"
+                push()
+            }
             "hold" -> ac?.let(::hold)
             "unhold" -> ac?.let(::resume)
             "route" -> {
@@ -1891,6 +1938,7 @@ object PhoneEngine {
             "startedAt" to f.answeredAt,
             "outgoing" to !f.incoming,
             "muted" to f.muted,
+            "speakerMuted" to f.speakerMuted,
             "held" to (f.phase == Phase.HELD),
             "route" to route,
             // A picker is only worth showing when a headset is there to choose.

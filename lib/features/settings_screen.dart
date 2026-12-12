@@ -125,8 +125,28 @@ class SettingsScreen extends ConsumerWidget {
     final (statusLabel, statusColor, statusIcon) = statusLook(t, status);
 
     return Scaffold(
-      appBar: AppBar(title: Text('settings'.tr(), style: const TextStyle(fontWeight: FontWeight.w800))),
-      body: ListView(padding: const EdgeInsets.only(bottom: 48), children: [
+      body: SafeArea(
+        bottom: false,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // The same header as Calls and Contacts: you at the start (left in
+          // English, right in Arabic), then the title. On a computer you are
+          // beside the keypad.
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 12, 10),
+            child: Row(children: [
+              if (!isDesktop) ...[const MeAvatar(), const SizedBox(width: 12)],
+              Expanded(
+                child: Text('settings'.tr(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)),
+              ),
+              // As tall as the round buttons in the other tabs' headers.
+              const SizedBox(height: 40),
+            ]),
+          ),
+          Expanded(
+            child: ListView(padding: const EdgeInsets.only(bottom: 48), children: [
         const _ProfileCard(),
         SettingsSection(title: 'appearance'.tr(), children: [
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -161,7 +181,7 @@ class SettingsScreen extends ConsumerWidget {
             tint: statusColor,
             title: 'yourStatus'.tr(),
             subtitle: statusLabel,
-            onTap: () => showStatusSheet(context),
+            onTap: () => showMeSheet(context),
           ),
           SettingsTile(
             icon: Icons.schedule,
@@ -315,7 +335,10 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => open(const DiagnosticsScreen()),
           ),
         ]),
-      ]),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -429,7 +452,7 @@ class _ProfileCard extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(children: [
-              Avatar(name.isEmpty ? '?' : name, size: 44),
+              Avatar(name.isEmpty ? '?' : name, size: 44, wholeNumber: true),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -39,6 +39,9 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   /// beside the tabs instead.
   static const normalSize = Size(420, 760);
   static const minSize = Size(360, 640);
+  /// The largest the window gets, maximised too: the two columns at their
+  /// widest (720 + 400), no screen of empty space around them.
+  static const maxSize = Size(1120, 900);
   static const popupSize = Size(380, 216);
   static const miniSize = Size(360, 76);
 
@@ -80,9 +83,10 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     await windowManager.setPreventClose(true);
     await windowManager.waitUntilReadyToShow(
-      const WindowOptions(size: normalSize, minimumSize: minSize, center: true, title: 'Medut'),
+      const WindowOptions(size: normalSize, minimumSize: minSize, maximumSize: maxSize, center: true, title: 'Medut'),
       () async {
         await _minSize(minSize);
+        await _maxSize(maxSize);
         if (minimized && await _hasTray()) return; // started at login: in the tray
         await windowManager.show();
         await windowManager.focus();
@@ -157,6 +161,37 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
 
   @override
   void onWindowClose() => unawaited(_close());
+
+  /// The size before the maximise button made the window big, to go back to.
+  Size? _beforeBig;
+
+  /// Maximise doesn't fill the screen: it would be mostly empty, and with
+  /// the size limit KWin pins a maximised window to the top-left corner and
+  /// snaps it back there when dragged. So the button grows the window to
+  /// [maxSize] as an ordinary window, which moves freely; pressed again, it
+  /// goes back to the size it had.
+  @override
+  void onWindowMaximize() => unawaited(_bigOrBack());
+
+  Future<void> _bigOrBack() async {
+    if (mode.value != WindowMode.normal) return;
+    try {
+      await windowManager.unmaximize();
+      // The window manager puts the old size back first.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final now = (await windowManager.getBounds()).size;
+      final big = now.width >= maxSize.width - 8 && now.height >= maxSize.height - 8;
+      if (big) {
+        await windowManager.setSize(_beforeBig ?? normalSize);
+        _beforeBig = null;
+      } else {
+        _beforeBig = now;
+        await windowManager.setSize(maxSize);
+      }
+    } catch (e) {
+      debugPrint('maximise: $e');
+    }
+  }
 
   /// The small card was dragged: remember where, for the next time.
   @override
@@ -270,6 +305,12 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   Future<void> _minSize(Size s) async {
     await windowManager.setMinimumSize(s);
     if (Platform.isLinux) await _channel.invokeMethod<void>('minSize', {'width': s.width, 'height': s.height});
+  }
+
+  /// The largest the window may be; on Linux the runner sets GTK's hint.
+  Future<void> _maxSize(Size s) async {
+    await windowManager.setMaximumSize(s);
+    if (Platform.isLinux) await _channel.invokeMethod<void>('maxSize', {'width': s.width, 'height': s.height});
   }
 
   Future<void> _enterMini() async {

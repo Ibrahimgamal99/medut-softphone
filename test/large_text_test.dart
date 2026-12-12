@@ -79,7 +79,7 @@ void main() {
     final screen = ValueNotifier<int>(0);
     final scale = ValueNotifier<double>(1);
     final screens = <String, Widget Function()>{
-      'keypad': () => DialerScreen(addCallMode: ValueNotifier(false), onClose: () {}),
+      'keypad': () => DialerScreen(addCallMode: ValueNotifier(false)),
       'calls': () => const ActivityScreen(),
       'contacts': () => const ContactsScreen(),
       'settings': () => const SettingsScreen(),

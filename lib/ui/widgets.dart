@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 
@@ -57,18 +59,27 @@ class NameText extends StatelessWidget {
 }
 
 /// Initials on a colour picked from the name, so a person looks the same in
-/// every list; [colors] overrides it (a missed call is red).
+/// every list; [colors] overrides it (a missed call is red). [wholeNumber]
+/// shows a number name whole (your extension "100", not "00"), up to its
+/// last 4 digits.
 class Avatar extends StatelessWidget {
-  const Avatar(this.title, {super.key, this.size = 40, this.dot, this.colors});
+  const Avatar(this.title, {super.key, this.size = 40, this.dot, this.colors, this.wholeNumber = false});
   final String title;
   final double size;
   final Color? dot;
   final (Color, Color)? colors;
+  final bool wholeNumber;
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
     final (bg, fg) = colors ?? t.avatars[title.codeUnits.fold<int>(0, (h, c) => (h * 31 + c) & 0x7fffffff) % t.avatars.length];
+    final digits = title.trim();
+    final text = wholeNumber && RegExp(r'^\d{3,}$').hasMatch(digits)
+        ? digits.substring(math.max(0, digits.length - 4))
+        : initials(title);
+    // More digits, smaller: three and four still fit inside the circle.
+    final scale = text.length <= 2 ? 0.34 : (text.length == 3 ? 0.29 : 0.24);
     return SizedBox(
       width: size,
       height: size,
@@ -78,7 +89,7 @@ class Avatar extends StatelessWidget {
           height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-          child: Text(initials(title), style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: size * 0.34)),
+          child: Text(text, maxLines: 1, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: size * scale)),
         ),
         if (dot != null)
           PositionedDirectional(

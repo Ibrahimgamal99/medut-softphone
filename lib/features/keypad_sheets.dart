@@ -4,28 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ui/panels.dart';
 import '../core/providers.dart';
-import '../core/settings.dart';
 import '../core/theme.dart';
 import '../sip/sip_service.dart';
 import '../ui/widgets.dart';
 import 'accounts.dart';
-import 'contacts_screen.dart';
 
-/// The two sheets of the keypad header: "you" from the avatar (status,
-/// accounts, settings) and the account picker from the account pill.
-
-Color statusColor(Tokens t, MyStatus s) => switch (s) {
-      MyStatus.available => t.info,
-      MyStatus.ready => t.success,
-      MyStatus.dnd => t.danger,
-    };
-
-Future<void> showMeSheet(BuildContext context) => showPickerPanel<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (_) => const _MeSheet(),
-    );
+/// The keypad's account picker: the account a call goes out from.
 
 /// Pops with the id of the account to call from.
 Future<String?> showAccountSheet(BuildContext context, {String? selectedId}) => showPickerPanel<String>(
@@ -34,72 +18,6 @@ Future<String?> showAccountSheet(BuildContext context, {String? selectedId}) => 
       isScrollControlled: true,
       builder: (_) => _AccountSheet(selectedId: selectedId),
     );
-
-class _MeSheet extends ConsumerWidget {
-  const _MeSheet();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = context.t;
-    final settings = ref.watch(settingsProvider);
-    final def = ref.watch(accountsProvider).defaultAccount;
-    final name = def == null ? '' : (def.displayName.isNotEmpty ? def.displayName : def.user);
-    final nav = Navigator.of(context);
-    final help = switch (settings.effectiveStatus()) {
-      MyStatus.available => 'helpAvailable'.tr(),
-      MyStatus.ready => 'helpReady'.tr(),
-      MyStatus.dnd => 'helpDnd'.tr(),
-    };
-
-    return _SheetBody(children: [
-      Row(children: [
-        Avatar(name.isEmpty ? '?' : name, size: 52, dot: statusColor(t, settings.effectiveStatus())),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            if (def != null)
-              Text('${def.user} · ${def.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text2)),
-          ]),
-        ),
-      ]),
-      const SizedBox(height: 20),
-      Text('yourStatus'.tr(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-      const SizedBox(height: 8),
-      Row(children: [
-        for (final s in MyStatus.values)
-          Expanded(
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(end: s == MyStatus.dnd ? 0 : 6),
-              child: StatusButton(status: s, selected: settings.status == s, onTap: () => ref.read(sipProvider).setMyStatus(s)),
-            ),
-          ),
-      ]),
-      const SizedBox(height: 8),
-      Text(help, style: TextStyle(fontSize: 12.5, color: t.text2)),
-      const SizedBox(height: 18),
-      _SheetTile(
-        icon: Icons.schedule,
-        title: 'statusRules'.tr(),
-        subtitle: officeHoursText(settings),
-        onTap: () {
-          nav.pop();
-          nav.push(MaterialPageRoute(builder: (_) => const StatusRulesScreen()));
-        },
-      ),
-      const SizedBox(height: 8),
-      _SheetTile(
-        icon: Icons.dns_outlined,
-        title: 'tabAccounts'.tr(),
-        subtitle: 'manageAccountsSub'.tr(),
-        onTap: () {
-          nav.pop();
-          nav.push(MaterialPageRoute(builder: (_) => const AccountsScreen()));
-        },
-      ),
-    ]);
-  }
-}
 
 class _AccountSheet extends ConsumerWidget {
   const _AccountSheet({required this.selectedId});
@@ -183,10 +101,9 @@ class _SheetBody extends StatelessWidget {
 }
 
 class _SheetTile extends StatelessWidget {
-  const _SheetTile({required this.icon, required this.title, required this.onTap, this.subtitle});
+  const _SheetTile({required this.icon, required this.title, required this.onTap});
   final IconData icon;
   final String title;
-  final String? subtitle;
   final VoidCallback onTap;
 
   @override
@@ -200,7 +117,6 @@ class _SheetTile extends StatelessWidget {
         onTap: onTap,
         leading: Icon(icon, color: t.text2),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: subtitle == null ? null : Text(subtitle!, style: TextStyle(fontSize: 12.5, color: t.text2)),
         trailing: Icon(Icons.chevron_right, color: t.text2),
       ),
     );

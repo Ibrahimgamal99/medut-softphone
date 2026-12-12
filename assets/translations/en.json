@@ -648,5 +648,13 @@
     "other": "{} contacts imported"
   },
   "saveToMedutContacts": "Save to contacts",
-  "removeFromContacts": "Remove from contacts"
+  "removeFromContacts": "Remove from contacts",
+  "accountsDown": {
+    "one": "1 other account is down",
+    "other": "{} other accounts are down"
+  },
+  "daysSince": {
+    "one": "1 day",
+    "other": "{} days"
+  }
 }

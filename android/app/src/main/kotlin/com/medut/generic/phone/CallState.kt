@@ -23,6 +23,7 @@ class CallSnapshot(val raw: Map<String, Any?>) {
     val status: String get() = raw["status"] as? String ?: ""
     val startedAt: Long get() = (raw["startedAt"] as? Number)?.toLong() ?: 0L
     val muted: Boolean get() = raw["muted"] == true
+    val speakerMuted: Boolean get() = raw["speakerMuted"] == true
     val held: Boolean get() = raw["held"] == true
     val route: String get() = raw["route"] as? String ?: "earpiece"
     val bluetooth: Boolean get() = raw["bluetooth"] == true

@@ -11,9 +11,8 @@ import 'package:medut_phone/core/providers.dart';
 import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/core/theme.dart';
 import 'package:medut_phone/features/dialer.dart';
-import 'package:medut_phone/features/status.dart' show StatusPill;
+import 'package:medut_phone/features/status.dart' show MeAvatar;
 import 'package:medut_phone/sip/sip_service.dart';
-import 'package:medut_phone/ui/widgets.dart' show Avatar;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A call history: empty unless a test fills it.
@@ -51,7 +50,6 @@ void main() {
 
   Future<void> pump(WidgetTester tester, Size size,
       {RegStatus status = RegStatus.registered,
-      VoidCallback? onClose,
       List<CallRecord> history = const [],
       ValueNotifier<int>? tab,
       double above = 0}) async {
@@ -77,7 +75,7 @@ void main() {
             child: tab == null
                 ? Column(children: [
                     SizedBox(height: above),
-                    Expanded(child: DialerScreen(addCallMode: ValueNotifier(false), onClose: onClose)),
+                    Expanded(child: DialerScreen(addCallMode: ValueNotifier(false))),
                   ])
                 // The desktop's tabs: the keypad first, another tab in front.
                 : ValueListenableBuilder<int>(
@@ -94,24 +92,28 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('as a page from the dial button: close instead of the avatar, still fits 360', (tester) async {
-    var closed = false;
-    await pump(tester, const Size(360, 640), onClose: () => closed = true);
+  testWidgets('two accounts: "Call from" under the number picks one, and the keys still fit 360', (tester) async {
+    await store.save(SipAccountConfig(id: 'a2', name: 'Home PBX', user: '305', domain: 'home.example.com'));
+    await pump(tester, const Size(360, 640));
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('close'));
-    expect(closed, isTrue);
+    expect(find.text('callFrom'), findsOneWidget);
+    expect(find.text('Office PBX · 201'), findsOneWidget);
+    expect(find.text('9'), findsOneWidget); // the keys are all there
   });
 
   for (final size in const [Size(360, 640), Size(412, 915)]) {
     testWidgets('fits ${size.width.toInt()}×${size.height.toInt()} and types digits', (tester) async {
       await pump(tester, size);
       expect(tester.takeException(), isNull);
-      expect(find.text('Office PBX'), findsOneWidget);
+      expect(find.byType(MeAvatar), findsOneWidget);
+      expect(find.text('callFrom'), findsNothing); // one account: nothing to pick
       for (final d in ['2', '0', '1']) {
         await tester.tap(find.text(d).first);
       }
       await tester.pump();
-      expect(find.text('201'), findsOneWidget);
+      // Typed into the number (the avatar shows your extension, 201, too).
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '201');
+      expect(find.descendant(of: find.byType(MeAvatar), matching: find.text('201')), findsWidgets); // in the circle and as the name
     });
   }
 
@@ -292,12 +294,14 @@ void main() {
     }
   });
 
-  testWidgets('desktop: one control for you in the header, the status pill (no avatar beside it)', (tester) async {
+  testWidgets('desktop: one control for you in the header, the avatar with your name (no account pill beside it)', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
       await pump(tester, const Size(420, 760), tab: ValueNotifier(0));
-      expect(find.byType(StatusPill), findsOneWidget);
-      expect(find.byType(Avatar), findsNothing);
+      expect(find.byType(MeAvatar), findsOneWidget);
+      expect(find.descendant(of: find.byType(MeAvatar), matching: find.textContaining('statusAvailable', findRichText: true)), findsOneWidget);
+      // One account: nothing to choose, so no "Call from".
+      expect(find.text('callFrom'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -310,7 +314,7 @@ void main() {
       await keys(tester, '201');
       await tester.tap(find.byIcon(Icons.call).last);
       await tester.pump();
-      expect(number(tester).text, '201'); // the engine has not answered yet
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '201'); // the engine has not answered yet
       sip.calls.add(ActiveCall(id: 'c1', runtime: sip.runtimes['a1']!, number: '201', name: '', phase: Phase.outgoing));
       // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
       sip.notifyListeners();
@@ -334,11 +338,12 @@ void main() {
     expect(find.text('regFailed'), findsNothing);
   });
 
-  testWidgets('reconnecting on a narrow phone: the status pill is its icon alone, the line below has the words', (tester) async {
+  testWidgets('reconnecting on a narrow phone: the avatar spins with a sync badge, the line below has the words', (tester) async {
     await pump(tester, const Size(360, 640), status: RegStatus.reconnecting);
-    final pill = find.byType(StatusPill);
-    expect(find.descendant(of: pill, matching: find.byIcon(Icons.sync)), findsOneWidget);
-    expect(find.descendant(of: pill, matching: find.byType(Text)), findsNothing);
+    final me = find.byType(MeAvatar);
+    expect(find.descendant(of: me, matching: find.byIcon(Icons.sync)), findsOneWidget);
+    expect(find.descendant(of: me, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+    expect(find.text('regReconnecting'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

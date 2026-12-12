@@ -19,14 +19,15 @@ import 'dialer.dart';
 import 'contacts_screen.dart';
 import 'settings_screen.dart';
 
-/// Bottom tabs (Calls · Contacts · Settings), the dial button that opens the
-/// keypad over Calls and Contacts, and the card that returns to a call. On a
-/// computer the keypad is a tab of its own, first, rather than a button, and
-/// the call fills the window (DesktopFrame); from [HomeShell.twoColumnsFrom]
+/// Bottom tabs (Keypad · Calls · Contacts · Settings, the same on a phone
+/// and a computer) and the card that returns to a call. A phone opens on
+/// Calls, so missed calls come first; a computer on the keypad, where the
+/// call fills the window (DesktopFrame). From [HomeShell.twoColumnsFrom]
 /// wide (a maximised window) the keypad, or the call, stands beside the tabs.
 enum _Tab { keypad, calls, contacts, settings }
 
-const _phoneTabs = [_Tab.calls, _Tab.contacts, _Tab.settings];
+/// Beside the keypad, in two columns.
+const _paneTabs = [_Tab.calls, _Tab.contacts, _Tab.settings];
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
@@ -103,21 +104,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         // A number tapped in another app, for the user to check and call.
         dialFill.value = r.substring(5);
         Navigator.of(context).popUntil((r) => r.isFirst);
-        if (!isDesktop) {
-          _openKeypad();
-        } else if (!_twoColumns) {
-          _selectTab(_Tab.keypad); // in two columns the keypad is on screen
-        }
+        if (!_twoColumns) _selectTab(_Tab.keypad); // in two columns the keypad is on screen
     }
-  }
-
-  /// The keypad, full screen over the tabs.
-  void _openKeypad() {
-    _addCallMode.value = false;
-    Navigator.of(context).push(MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (_) => KeypadPage(addCallMode: _addCallMode),
-    ));
   }
 
   /// Tells the desktop frame whether the call is in the pane beside the
@@ -148,7 +136,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget _desktop(BuildContext context, bool two) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
-    final tabs = two ? _phoneTabs : _Tab.values;
+    final tabs = two ? _paneTabs : _Tab.values;
     final shown = tabs.contains(_tab) ? _tab : _Tab.calls;
     final dialer = DialerScreen(key: _dialerKey, addCallMode: _addCallMode, onShow: () => _selectTab(_Tab.keypad));
     return Scaffold(
@@ -188,36 +176,29 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  /// The keypad is a tab, as on a computer: one tap from anywhere, and what
+  /// is typed stays while another tab is looked at.
   Widget _phone(BuildContext context) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
     return Scaffold(
-      floatingActionButton: _tab == _Tab.calls || _tab == _Tab.contacts
-          ? FloatingActionButton(
-              tooltip: 'tabKeypad'.tr(),
-              onPressed: _openKeypad,
-              backgroundColor: t.accent,
-              foregroundColor: t.onAccent,
-              shape: const CircleBorder(),
-              child: const Icon(Icons.dialpad),
-            )
-          : null,
       body: SafeArea(
         bottom: false,
         child: Column(children: [
           if (!sip.online) const OfflineBar(),
           Expanded(
             child: FloatingCallLayer(
-              child: IndexedStack(index: _phoneTabs.indexOf(_tab), children: const [
-                ActivityScreen(),
-                ContactsScreen(),
-                SettingsScreen(),
+              child: IndexedStack(index: _Tab.values.indexOf(_tab), children: [
+                DialerScreen(key: _dialerKey, addCallMode: _addCallMode),
+                const ActivityScreen(),
+                const ContactsScreen(),
+                const SettingsScreen(),
               ]),
             ),
           ),
         ]),
       ),
-      bottomNavigationBar: _BottomNav(tabs: _phoneTabs, current: _tab, onTap: _selectTab, tokens: t),
+      bottomNavigationBar: _BottomNav(tabs: _Tab.values, current: _tab, onTap: _selectTab, tokens: t),
     );
   }
 }

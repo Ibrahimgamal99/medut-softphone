@@ -648,5 +648,13 @@
     "other": "{} Kontakte importiert"
   },
   "saveToMedutContacts": "In Kontakten speichern",
-  "removeFromContacts": "Aus Kontakten entfernen"
+  "removeFromContacts": "Aus Kontakten entfernen",
+  "accountsDown": {
+    "one": "1 weiteres Konto ist getrennt",
+    "other": "{} weitere Konten sind getrennt"
+  },
+  "daysSince": {
+    "one": "1 Tag",
+    "other": "{} Tage"
+  }
 }

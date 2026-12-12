@@ -63,6 +63,9 @@ class ActiveCall {
   final createdAt = DateTime.now();
   DateTime? answeredAt;
   bool muted = false;
+
+  /// The speaker silenced for this call (receive muted), the microphone untouched.
+  bool speakerMuted = false;
   bool recording = false;
   String recordingPath = '';
   bool userDeclined = false;
@@ -263,6 +266,8 @@ class DesktopEngine {
       await s.setAecMode(sdk.AecMode.values[config.aecMode.clamp(0, 2)]);
       await s.setNs(config.noiseSuppression);
       await s.setAgc(config.autoGain);
+      await s.setMicGainDb(config.micGain);
+      await s.setSpeakerGainDb(config.speakerGain);
       await s.setJitterBufferType(sdk.JitterBufferType.adaptive);
       switch (config.jitterMode) {
         case 'low':
@@ -280,6 +285,27 @@ class DesktopEngine {
     if (s == null) return;
     await _quiet(() => s.setInputDevice(config.micDevice.isEmpty ? null : config.micDevice));
     await _quiet(() => s.setOutputDevice(config.speakerDevice.isEmpty ? null : config.speakerDevice));
+  }
+
+  /// The call screen's sliders, applied at once while they move (Settings
+  /// keeps the value when they stop, and the next start applies it).
+  Future<void> setGains({double? mic, double? speaker}) async {
+    final s = _sdk;
+    if (s == null) return;
+    if (mic != null) await _quiet(() => s.setMicGainDb(mic.clamp(-20, 20).toDouble()));
+    if (speaker != null) await _quiet(() => s.setSpeakerGainDb(speaker.clamp(-20, 20).toDouble()));
+  }
+
+  /// What the microphone sends and the speaker plays on the call in focus,
+  /// dBov (0 = full scale, -127 = silent), for the call screen's meters;
+  /// null without a call that has audio.
+  Future<({double mic, double speaker})?> levels() async {
+    final f = focused;
+    if (f == null || f.phase != Phase.active) return null;
+    final st = await _orElse<sdk.MediaStats?>(() => f.call.getStats(), null);
+    if (st == null) return null;
+    double v(double x) => x.isNaN ? -127 : x;
+    return (mic: f.muted ? -127.0 : v(st.micLevelDbov), speaker: f.speakerMuted ? -127.0 : v(st.audioLevelDbov));
   }
 
   Future<List<sdk.AudioDevice>> inputDevices() async =>
@@ -1140,6 +1166,11 @@ class DesktopEngine {
         if (ac != null) await _setMute(ac, name == 'mute');
       case 'toggleMute':
         if (ac != null) await _setMute(ac, !ac.muted);
+      case 'muteSpeaker' || 'unmuteSpeaker':
+        if (ac == null) return;
+        await _quiet(() => ac.call.muteRx(on: name == 'muteSpeaker'));
+        ac.speakerMuted = name == 'muteSpeaker';
+        _push();
       case 'hold':
         if (ac != null) await _hold(ac);
       case 'unhold':
@@ -1584,6 +1615,7 @@ class DesktopEngine {
       'startedAt': f.answeredAt?.millisecondsSinceEpoch ?? 0,
       'outgoing': !f.incoming,
       'muted': f.muted,
+      'speakerMuted': f.speakerMuted,
       'held': f.phase == Phase.held,
       'recording': f.recording,
       // No audio: the last scores are from before it went ("Poor 4.4"), so none.

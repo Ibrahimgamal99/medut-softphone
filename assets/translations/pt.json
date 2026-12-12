@@ -648,5 +648,13 @@
     "other": "{} contactos importados"
   },
   "saveToMedutContacts": "Guardar nos contactos",
-  "removeFromContacts": "Remover dos contactos"
+  "removeFromContacts": "Remover dos contactos",
+  "accountsDown": {
+    "one": "1 outra conta está desconectada",
+    "other": "{} outras contas estão desconectadas"
+  },
+  "daysSince": {
+    "one": "1 dia",
+    "other": "{} dias"
+  }
 }

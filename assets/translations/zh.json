@@ -648,5 +648,13 @@
     "other": "已导入 {} 位联系人"
   },
   "saveToMedutContacts": "保存到联系人",
-  "removeFromContacts": "从联系人中移除"
+  "removeFromContacts": "从联系人中移除",
+  "accountsDown": {
+    "one": "另有 1 个账户未连接",
+    "other": "另有 {} 个账户未连接"
+  },
+  "daysSince": {
+    "one": "1 天",
+    "other": "{} 天"
+  }
 }

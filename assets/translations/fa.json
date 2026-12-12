@@ -648,5 +648,13 @@
     "other": "{} مخاطب وارد شد"
   },
   "saveToMedutContacts": "ذخیره در مخاطبان",
-  "removeFromContacts": "حذف از مخاطبان"
+  "removeFromContacts": "حذف از مخاطبان",
+  "accountsDown": {
+    "one": "1 حساب دیگر قطع است",
+    "other": "{} حساب دیگر قطع است"
+  },
+  "daysSince": {
+    "one": "1 روز",
+    "other": "{} روز"
+  }
 }

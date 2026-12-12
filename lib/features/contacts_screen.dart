@@ -19,7 +19,6 @@ import '../sip/sip_service.dart' show PresenceStatus;
 import '../ui/widgets.dart';
 import 'chat.dart';
 import 'dialer.dart';
-import 'keypad_sheets.dart';
 import 'status.dart';
 
 /// Pocket · Contacts: your status, favourites, the extensions on the phone
@@ -89,6 +88,9 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 12, 10),
         child: Row(children: [
+          // You: status and accounts, at the start (left in English, right
+          // in Arabic). On a computer it is beside the keypad.
+          if (!isDesktop) ...[const MeAvatar(), const SizedBox(width: 12)],
           Expanded(
             child: Text('tabContacts'.tr(), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)),
           ),
@@ -159,7 +161,6 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
               SliverToBoxAdapter(
                 child: Column(key: _topKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   // On a computer the keypad has you and your status.
-                  if (q.isEmpty && !isDesktop) const _YouLine(),
                   if (favourites.isNotEmpty)
                     SizedBox(
                       height: 86,
@@ -325,46 +326,6 @@ class _Section extends StatelessWidget {
         padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 20, 2),
         child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: context.t.text2)),
       );
-}
-
-/// You, your status and office hours, in one line; opens the status sheet.
-class _YouLine extends ConsumerWidget {
-  const _YouLine();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = context.t;
-    final settings = ref.watch(settingsProvider);
-    final def = ref.watch(accountsProvider).defaultAccount;
-    final me = def == null ? '?' : (def.displayName.isNotEmpty ? def.displayName : def.user);
-    final status = settings.effectiveStatus();
-    final color = statusColor(t, status);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Material(
-        color: t.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: t.border)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => showMeSheet(context),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            child: Row(children: [
-              Avatar(me, size: 38, dot: color),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('you'.tr(), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  Text(officeHoursText(settings), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: t.text2)),
-                ]),
-              ),
-              const StatusPill(),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// "Office hours on · 09:00–17:00", or off.

@@ -50,25 +50,13 @@ Future<void> placeCall(BuildContext context, WidgetRef ref, String number, {Stri
   ref.read(sipProvider).dial(number, accountId: accountId, name: name);
 }
 
-/// Pocket · Keypad: you, the account that places the call and your status on
-/// top; the number with live matches; big round keys.
-/// The keypad, opened full screen from the dial button on Calls and Contacts.
-class KeypadPage extends StatelessWidget {
-  const KeypadPage({super.key, required this.addCallMode});
-  final ValueNotifier<bool> addCallMode;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: SafeArea(child: DialerScreen(addCallMode: addCallMode, onClose: () => Navigator.maybePop(context))),
-      );
-}
-
+/// Pocket · Keypad: you (the avatar) on top; the number with live matches,
+/// the account it calls from when there is a choice; big round keys. A tab
+/// of its own on the phone and the computer.
 class DialerScreen extends ConsumerStatefulWidget {
-  const DialerScreen({super.key, required this.addCallMode, this.onClose, this.onShow});
+  const DialerScreen({super.key, required this.addCallMode, this.onShow});
   final ValueNotifier<bool> addCallMode;
 
-  /// Shown as a close button in place of the avatar (the keypad page).
-  final VoidCallback? onClose;
 
   /// Desktop, the keypad tab: brings the tab up when a number is typed
   /// while another tab is showing.
@@ -331,29 +319,24 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     ref.watch(contactsProvider); // contacts join the matches once loaded
     final matches = _number.isEmpty ? const <_Match>[] : _matches(_number);
 
-    return Column(children: [
-      // The account that places the call · your status (one control for
-      // you: the status pill, not an avatar beside it as well).
+    // Which account calls: asked only with more than one (or none yet).
+    final enabled = store.accounts.where((a) => a.enabled).length;
+    final chooseFrom = enabled != 1;
+
+    final body = Column(children: [
+      // One control for you: the avatar (status and accounts). The account
+      // a call goes out from is under the number, when there is a choice.
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+        // At the start: left in English, right in Arabic.
         child: Row(children: [
-          if (widget.onClose != null) ...[
-            RoundIcon(icon: Icons.keyboard_arrow_down, size: 40, tooltip: 'close'.tr(), onTap: widget.onClose),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: _AccountPill(
-                label: selected?.label ?? 'noAccountsYet'.tr(),
-                dot: selected == null ? null : regColor(t, reg),
-                onTap: () => _pickAccount(selected?.id),
-              ),
-            ),
+          // The keypad has no title: your name and status fill its header.
+          MeAvatar(
+            withName: true,
+            callFromId: selected?.id,
+            onAccount: (id) => setState(() => _accountId = id),
           ),
-          const SizedBox(width: 8),
-          StatusPill(compact: MediaQuery.sizeOf(context).width < 420),
-          const SizedBox(width: 8),
+          const Spacer(),
         ]),
       ),
       // Said only when something is wrong: a registered account stays quiet.
@@ -451,22 +434,48 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                       : const SizedBox.shrink()),
             ),
           ),
+          if (chooseFrom)
+            SizedBox(
+              height: _callFromHeight,
+              child: Center(
+                child: _AccountPill(
+                  label: selected == null ? 'noAccountsYet'.tr() : '${selected.label} · ${selected.user}',
+                  prefix: selected == null ? null : 'callFrom'.tr(),
+                  dot: selected == null ? null : regColor(t, reg),
+                  onTap: () => _pickAccount(selected?.id),
+                ),
+              ),
+            ),
           const SizedBox(height: 10),
           _Keypad(
             onKey: _press,
             onCall: _call,
             onBackspace: _number.isEmpty ? null : _backspace,
             onClear: _clear,
-            maxKey: _Keypad.keyFor(box.maxHeight - _aboveKeys),
+            maxKey: _Keypad.keyFor(box.maxHeight - _aboveKeys - (chooseFrom ? _callFromHeight : 0)),
           ),
         ])),
       ),
     ]);
+    // A phone keeps the keys low, under the thumb. A computer's tall,
+    // wide pane (a maximised window) holds them as one block in the
+    // middle: the avatar lined up over the keys, not off at the edge.
+    if (!isDesktop) return body;
+    return Center(
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: _blockWidth, maxHeight: _blockHeight), child: body),
+    );
   }
+
+  /// The keypad's block on a computer, at most.
+  static const _blockWidth = 360.0;
+  static const _blockHeight = 720.0;
 
   /// Above the keys: one match row (56 + the list's 8), the number (62),
   /// the gap, the name line and the gap under it.
   static const _aboveKeys = 64.0 + 62 + 6 + 32 + 10;
+
+  /// The "Call from" pill under the number.
+  static const _callFromHeight = 44.0;
 
   /// Name (and presence colour) for what is typed: a watched colleague or a contact.
   (String, Color?)? _matchFor(String number) {
@@ -581,9 +590,12 @@ class _DialFormatter extends TextInputFormatter {
   }
 }
 
+/// "Call from · Office · 1001": the account a call goes out from, with its
+/// registration dot; tap to pick another.
 class _AccountPill extends StatelessWidget {
-  const _AccountPill({required this.label, required this.dot, required this.onTap});
+  const _AccountPill({required this.label, required this.dot, required this.onTap, this.prefix});
   final String label;
+  final String? prefix;
   final Color? dot;
   final VoidCallback onTap;
 
@@ -597,15 +609,16 @@ class _AccountPill extends StatelessWidget {
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 40),
-          padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 10, 0),
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (prefix != null) ...[Text(prefix!, style: TextStyle(fontSize: 12.5, color: t.text2)), const SizedBox(width: 8)],
             if (dot != null) ...[Dot(dot!), const SizedBox(width: 8)],
             Flexible(
               child: Text(label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: dot == null ? t.accentText : t.text)),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: dot == null ? t.accentText : t.text)),
             ),
             const SizedBox(width: 2),
             Icon(Icons.expand_more, size: 18, color: t.text2),

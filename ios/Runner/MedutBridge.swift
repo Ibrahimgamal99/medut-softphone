@@ -17,6 +17,7 @@ struct CallSnapshot {
   var status: String { raw["status"] as? String ?? "" }
   var startedAt: Double { (raw["startedAt"] as? NSNumber)?.doubleValue ?? 0 }
   var muted: Bool { raw["muted"] as? Bool ?? false }
+  var speakerMuted: Bool { raw["speakerMuted"] as? Bool ?? false }
   var held: Bool { raw["held"] as? Bool ?? false }
   var route: String { raw["route"] as? String ?? "earpiece" }
   var bluetooth: Bool { raw["bluetooth"] as? Bool ?? false }

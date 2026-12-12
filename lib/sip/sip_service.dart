@@ -173,6 +173,8 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     // Notifications and notices
     'appName', 'keepAliveConnecting', 'keepAliveOn', 'missedCall', 'missedCalls',
     'returnToCall', 'muted',
+    // The call screen's microphone and speaker rows
+    'microphone', 'speakerDevice',
     'noAccount', 'accountsOff', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
     'reconnectingStay', 'callLost', 'callLostTitle', 'callBack',
     // Call waiting
@@ -209,6 +211,8 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
       'ringback': s.ringback,
       'micDevice': s.micDevice,
       'speakerDevice': s.speakerDevice,
+      // The computer's call volume; a phone's native call screen keeps its own.
+      if (isDesktop) ...{'micGain': s.micGain, 'speakerGain': s.speakerGain},
       'ringDevice': s.ringDevice,
       'autoAnswer': s.autoAnswer,
       'autoAnswerDelay': s.autoAnswerDelay,

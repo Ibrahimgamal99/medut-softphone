@@ -299,17 +299,15 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   IconButton(tooltip: 'close'.tr(), icon: const Icon(Icons.close), onPressed: _closeSearch),
                 ])
               : Row(children: [
+                  // You: status and accounts, at the start (left in English,
+                  // right in Arabic). On a computer it is beside the keypad.
+                  if (!isDesktop) ...[const MeAvatar(), const SizedBox(width: 12)],
                   Expanded(
                     child: Text('tabCalls'.tr(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)),
                   ),
-                  // On a computer the keypad beside the tabs has it.
-                  if (!isDesktop) ...[
-                    StatusPill(compact: MediaQuery.sizeOf(context).width < 420),
-                    const SizedBox(width: 8),
-                  ],
                   Badge(
                     isLabelVisible: _more.active > 0,
                     label: Text('${_more.active}'),

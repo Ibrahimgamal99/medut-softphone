@@ -499,9 +499,13 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
     final answered = s.m['answered'] as bool? ?? true;
     Widget gated(Widget child) => Opacity(opacity: answered ? 1 : 0.4, child: IgnorePointer(ignoring: !answered, child: child));
     final heldFor = second == null ? 0 : (second['startedAt'] as num?)?.toInt() ?? 0;
+    final avatarSize = _avatarFor(MediaQuery.sizeOf(context).height);
+    // A tall window (maximised) keeps the call as one block in the middle,
+    // the controls near the caller, as the keypad does; a smaller one is
+    // filled, the controls at the bottom.
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 860),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
           child: Column(children: [
@@ -550,7 +554,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
               ),
             const Spacer(),
             // The avatar steps aside for the call waiting, so the controls stay on screen.
-            if (waiting == null) _rings(ink, s.title, bg, fg, 148),
+            if (waiting == null && avatarSize > 0) _rings(ink, s.title, bg, fg, avatarSize),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
               child: Text(ltrNumbers(s.title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
@@ -590,26 +594,26 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
               padding: const EdgeInsets.fromLTRB(6, 14, 6, 12),
               decoration: BoxDecoration(color: ink.dock, borderRadius: BorderRadius.circular(28)),
               child: Row(children: [
-                Expanded(
-                  child: _dockCell(ink, s.b('muted') ? Icons.mic_off : Icons.mic, _l('mute', 'Mute'), s.b('muted'),
-                      () => _act(s.b('muted') ? 'unmute' : 'mute')),
-                ),
+                // Mute is the microphone row of the audio card below.
+                Expanded(child: _dockCell(ink, Icons.dialpad, _l('keypad', 'Keypad'), false, _openKeypad)),
                 // A computer has no earpiece: this picks the microphone and speaker.
                 Expanded(child: _dockCell(ink, Icons.headset_mic_outlined, _l('audioShort', 'Audio'), false, () => _openSheet('audio'))),
-                Expanded(
-                  child: canRecord
-                      ? _dockCell(ink, Icons.fiber_manual_record, s.b('recording') ? _l('stopRecord', 'Stop rec') : _l('record', 'Record'),
-                          s.b('recording'), () => _act('record'),
-                          onFill: ink.end, onTint: Colors.white)
-                      : _dockCell(ink, Icons.dialpad, _l('keypad', 'Keypad'), false, _openKeypad),
-                ),
+                if (canRecord)
+                  Expanded(
+                    child: _dockCell(ink, Icons.fiber_manual_record, s.b('recording') ? _l('stopRecord', 'Stop rec') : _l('record', 'Record'),
+                        s.b('recording'), () => _act('record'),
+                        onFill: ink.end, onTint: Colors.white),
+                  ),
                 Expanded(
                   child: gated(_dockCell(ink, Icons.pause, held ? _l('resume', 'Resume') : _l('hold', 'Hold'), held,
                       () => _act(held ? 'unhold' : 'hold'))),
                 ),
               ]),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
+            // Microphone and speaker: mute, volume and a live level, like MicroSIP.
+            _AudioCard(ink: ink, muted: s.b('muted'), speakerMuted: s.b('speakerMuted'), live: s.phase == 'active', act: _act, label: _l),
+            const SizedBox(height: 16),
             Row(children: [
               Expanded(
                   child: gated(_roundCell(ink, Icons.phone_forwarded, _l('transfer', 'Transfer'), 46, ink.fill, ink.text, () {
@@ -831,7 +835,6 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
         );
     return Column(mainAxisSize: MainAxisSize.min, children: [
       row(Icons.add, _l('addCall', 'Add call'), () => _openKeypad(addCall: true)),
-      if (s.b('canRecord')) row(Icons.dialpad, _l('keypad', 'Keypad'), _openKeypad),
       row(Icons.chat_bubble_outline, _l('message', 'Message'), () {
         _openSheet(null);
         _act('message');
@@ -982,6 +985,10 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
     final t = key.tr();
     return t == key ? fallback : t;
   }
+
+  /// The caller's avatar: smaller on a short window, and none on the
+  /// shortest, so the audio card and the controls always fit.
+  static double _avatarFor(double height) => height >= 820 ? 148 : (height >= 720 ? 116 : (height >= 680 ? 84 : 0));
 
   static String _clock(int startedMs) => callClock(DateTime.fromMillisecondsSinceEpoch(startedMs));
 
@@ -1174,6 +1181,21 @@ class _AudioSheetState extends ConsumerState<_AudioSheet> {
           Text(widget.label('audioDevices', 'Audio devices'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           group(widget.label('microphone', 'Microphone'), _mics, s.micDevice, (v) => s.micDevice = v),
           group(widget.label('speakerDevice', 'Speaker'), _speakers, s.speakerDevice, (v) => s.speakerDevice = v),
+          const SizedBox(height: 10),
+          // Settings hands these to the engine too (setConfig → _applyAudioPrefs).
+          for (final (label, on, set) in [
+            (widget.label('echoCancel', 'Echo cancellation'), s.aecMode != 0, (bool v) => s.aecMode = v ? 2 : 0),
+            (widget.label('noiseSup', 'Noise suppression'), s.noiseSuppression, (bool v) => s.noiseSuppression = v),
+            (widget.label('autoGain', 'Automatic gain'), s.autoGain, (bool v) => s.autoGain = v),
+          ])
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              dense: true,
+              title: Text(label, style: const TextStyle(fontSize: 14.5)),
+              value: on,
+              activeThumbColor: ink.good,
+              onChanged: set,
+            ),
         ]),
       ),
     );
@@ -1201,5 +1223,187 @@ class LevelBars extends StatelessWidget {
           decoration: BoxDecoration(color: i < n ? lit : off, borderRadius: BorderRadius.circular(2)),
         ),
     ]);
+  }
+}
+
+/// The call screen's microphone and speaker rows (MicroSIP's two sliders):
+/// each a mute button, the volume (-20..+20 dB, kept for the next call) and
+/// the level the SDK measures, read a few times a second while the call has
+/// audio.
+class _AudioCard extends ConsumerStatefulWidget {
+  const _AudioCard({required this.ink, required this.muted, required this.speakerMuted, required this.live, required this.act, required this.label});
+  final _Ink ink;
+  final bool muted, speakerMuted;
+
+  /// The call is up (not ringing out, not held): the meters run.
+  final bool live;
+  final void Function(String name, [Map<String, Object?> args]) act;
+  final String Function(String key, String fallback) label;
+
+  @override
+  ConsumerState<_AudioCard> createState() => _AudioCardState();
+}
+
+class _AudioCardState extends ConsumerState<_AudioCard> {
+  final _levels = ValueNotifier<({double mic, double speaker})?>(null);
+  Timer? _poll;
+
+  /// A slider being dragged: its value until Settings has the new one.
+  double? _mic, _speaker;
+
+  @override
+  void initState() {
+    super.initState();
+    _poll = Timer.periodic(const Duration(milliseconds: 150), (_) async {
+      if (!widget.live) {
+        _levels.value = null;
+        return;
+      }
+      final l = await DesktopEngine.instance.levels();
+      if (mounted) _levels.value = l;
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _levels.dispose();
+    super.dispose();
+  }
+
+  /// dBov to 0..1 across the useful range: -60 dBov (quiet room) to 0.
+  static double _fill(double dbov) => ((dbov + 60) / 60).clamp(0.0, 1.0);
+
+  Widget _row({
+    required IconData on,
+    required IconData off,
+    required String name,
+    required bool muted,
+    required double gain,
+    required ValueChanged<double> onSlide,
+    required ValueChanged<double> onDone,
+    required VoidCallback onMute,
+    required double Function(({double mic, double speaker}) l) pick,
+  }) {
+    final ink = widget.ink;
+    final text = muted ? widget.label('muted', 'Muted') : '${gain > 0 ? '+' : ''}${gain.round()} dB';
+    return Opacity(
+      opacity: muted ? 0.6 : 1,
+      child: Row(children: [
+        Semantics(
+          button: true,
+          toggled: muted,
+          label: '${muted ? widget.label('unmute', 'Unmute') : widget.label('mute', 'Mute')} · $name',
+          child: Material(
+            color: muted ? ink.text : ink.fill,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onMute,
+              child: SizedBox(width: 44, height: 44, child: Icon(muted ? off : on, size: 20, color: muted ? ink.ground : ink.text)),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: Text(name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
+              Text(text, style: mono(context, size: 11.5, color: ink.text2)),
+            ]),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                overlayShape: SliderComponentShape.noOverlay,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                activeTrackColor: ink.good,
+                inactiveTrackColor: ink.tint(0x26),
+                thumbColor: ink.text,
+              ),
+              child: SizedBox(
+                height: 24,
+                child: Slider(
+                  value: gain.clamp(-20, 20).toDouble(),
+                  min: -20,
+                  max: 20,
+                  divisions: 40,
+                  semanticFormatterCallback: (v) => '$name ${v.round()} dB',
+                  onChanged: onSlide,
+                  onChangeEnd: onDone,
+                ),
+              ),
+            ),
+            // The live level, left to right in every language like a meter.
+            ValueListenableBuilder(
+              valueListenable: _levels,
+              builder: (_, l, _) {
+                final f = l == null || muted ? 0.0 : _fill(pick(l));
+                return ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: SizedBox(
+                    height: 5,
+                    child: Stack(textDirection: TextDirection.ltr, children: [
+                      Positioned.fill(child: ColoredBox(color: ink.tint(0x1A))),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: f,
+                        child: ColoredBox(color: f > 0.9 ? ink.fair : ink.good),
+                      ),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = widget.ink;
+    final s = ref.watch(settingsProvider);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 12),
+      decoration: BoxDecoration(color: ink.dock, borderRadius: BorderRadius.circular(20)),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        _row(
+          on: Icons.mic,
+          off: Icons.mic_off,
+          name: widget.label('microphone', 'Microphone'),
+          muted: widget.muted,
+          gain: _mic ?? s.micGain,
+          onSlide: (v) {
+            setState(() => _mic = v);
+            unawaited(DesktopEngine.instance.setGains(mic: v));
+          },
+          onDone: (v) {
+            s.micGain = v;
+            setState(() => _mic = null);
+          },
+          onMute: () => widget.act(widget.muted ? 'unmute' : 'mute'),
+          pick: (l) => l.mic,
+        ),
+        const SizedBox(height: 10),
+        _row(
+          on: Icons.volume_up,
+          off: Icons.volume_off,
+          name: widget.label('speakerDevice', 'Speaker'),
+          muted: widget.speakerMuted,
+          gain: _speaker ?? s.speakerGain,
+          onSlide: (v) {
+            setState(() => _speaker = v);
+            unawaited(DesktopEngine.instance.setGains(speaker: v));
+          },
+          onDone: (v) {
+            s.speakerGain = v;
+            setState(() => _speaker = null);
+          },
+          onMute: () => widget.act(widget.speakerMuted ? 'unmuteSpeaker' : 'muteSpeaker'),
+          pick: (l) => l.speaker,
+        ),
+      ]),
+    );
   }
 }

@@ -648,5 +648,13 @@
     "other": "{} kişi içe aktarıldı"
   },
   "saveToMedutContacts": "Kişilere kaydet",
-  "removeFromContacts": "Kişilerden kaldır"
+  "removeFromContacts": "Kişilerden kaldır",
+  "accountsDown": {
+    "one": "1 diğer hesap bağlı değil",
+    "other": "{} diğer hesap bağlı değil"
+  },
+  "daysSince": {
+    "one": "1 gün",
+    "other": "{} gün"
+  }
 }

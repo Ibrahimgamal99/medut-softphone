@@ -46,6 +46,8 @@ final class ActiveCall {
   let createdAt = Date()
   var answeredAt: Date?
   var muted = false
+  /// The speaker silenced for this call (receive muted), the microphone untouched.
+  var speakerMuted = false
   var recording = false
   var recordingPath = ""
   var userDeclined = false
@@ -230,6 +232,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     try? Medut.shared.audio.setAECMode(AECMode(rawValue: config.aecMode) ?? .webRTC)
     try? Medut.shared.audio.setNoiseSuppression(config.noiseSuppression)
     try? Medut.shared.audio.setAutoGainControl(config.autoGain)
+    try? Medut.shared.audio.setMicGain(dB: micGain)
+    try? Medut.shared.audio.setSpeakerGain(dB: speakerGain)
     try? Medut.shared.audio.setJitterBufferType(.adaptive)
     switch config.jitterMode {
     case "low": try? Medut.shared.audio.setJitterBuffer(minMs: 20, maxMs: 150)
@@ -1077,6 +1081,35 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   // MARK: Actions
 
+  // MARK: The call screen's volume and meters
+
+  /// dB the SDK adds to the microphone and the speaker (-20...+20, 0 =
+  /// unchanged), set from the call screen's sliders and kept here for the
+  /// next call: the engine's own, as the screen can run with no Flutter up.
+  var micGain: Float { UserDefaults.standard.float(forKey: "medut.engine.micGain") }
+  var speakerGain: Float { UserDefaults.standard.float(forKey: "medut.engine.speakerGain") }
+
+  /// Applied at once (a slider moving) and kept.
+  func setGains(mic: Float? = nil, speaker: Float? = nil) {
+    if let mic = mic.map({ min(max($0, -20), 20) }) {
+      UserDefaults.standard.set(mic, forKey: "medut.engine.micGain")
+      if sdkUp { try? Medut.shared.audio.setMicGain(dB: mic) }
+    }
+    if let speaker = speaker.map({ min(max($0, -20), 20) }) {
+      UserDefaults.standard.set(speaker, forKey: "medut.engine.speakerGain")
+      if sdkUp { try? Medut.shared.audio.setSpeakerGain(dB: speaker) }
+    }
+  }
+
+  /// What the microphone sends and the speaker plays on the call in focus,
+  /// dBov (0 = full scale, -127 = silent), for the meters; nil without a
+  /// call that has audio.
+  func levels() -> (mic: Float, speaker: Float)? {
+    guard let f = focused, f.phase == .active, let st = try? f.call.stats() else { return nil }
+    func v(_ x: Float) -> Float { x.isNaN ? -127 : x }
+    return (f.muted ? -127 : v(st.micLevelDBov), f.speakerMuted ? -127 : v(st.audioLevelDBov))
+  }
+
   func action(_ name: String, _ args: [String: Any] = [:]) {
     let ac = byId(args["callId"] as? String) ?? focused
     switch name {
@@ -1086,6 +1119,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case "hangup": if let ac = ac { hangup(ac) }
     case "mute", "unmute": if let ac = ac { setMute(ac, name == "mute") }
     case "toggleMute": if let ac = ac { setMute(ac, !ac.muted) }
+    case "muteSpeaker", "unmuteSpeaker":
+      if let ac = ac {
+        try? ac.call.setReceiveMuted(name == "muteSpeaker")
+        ac.speakerMuted = name == "muteSpeaker"
+        push()
+      }
     case "hold": if let ac = ac { hold(ac) }
     case "unhold": if let ac = ac { resume(ac) }
     case "route":
@@ -1627,6 +1666,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     d["startedAt"] = f.answeredAt.map { $0.timeIntervalSince1970 * 1000 } ?? 0
     d["outgoing"] = !f.incoming
     d["muted"] = f.muted
+    d["speakerMuted"] = f.speakerMuted
     d["held"] = f.phase == .held
     d["route"] = route
     d["bluetooth"] = routes.contains { $0.kind == .bluetooth || $0.kind == .wiredHeadset }

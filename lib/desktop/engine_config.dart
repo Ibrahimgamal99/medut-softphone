@@ -31,6 +31,7 @@ class EngineConfig {
   String _s(String k, String d) => _j[k] is String ? _j[k] as String : d;
   bool _b(String k, bool d) => _j[k] is bool ? _j[k] as bool : d;
   int _i(String k, int d) => _j[k] is num ? (_j[k] as num).toInt() : d;
+  double _d(String k, double d) => _j[k] is num ? (_j[k] as num).toDouble() : d;
   List<String> _strings(String k) => [for (final v in _j[k] as List? ?? const []) '$v'];
 
   Map<String, Object?> get _labels => Map<String, Object?>.from(_j['labels'] as Map? ?? const {});
@@ -84,6 +85,11 @@ class EngineConfig {
   String get micDevice => _s('micDevice', '');
   String get speakerDevice => _s('speakerDevice', '');
   String get ringDevice => _s('ringDevice', '');
+
+  /// The call screen's volume: dB the SDK adds to the microphone and the
+  /// speaker, -20..+20, 0 = as captured / as received. Kept for the next call.
+  double get micGain => _d('micGain', 0).clamp(-20, 20).toDouble();
+  double get speakerGain => _d('speakerGain', 0).clamp(-20, 20).toDouble();
 
   // Calls
   bool get autoAnswer => _b('autoAnswer', false);

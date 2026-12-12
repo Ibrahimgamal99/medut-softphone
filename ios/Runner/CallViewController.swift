@@ -124,6 +124,11 @@ final class CallViewController: UIViewController {
   private let encryptedLabel = UILabel()
   private let recLabel = UILabel()
   private var dock: [String: (UIButton, UILabel)] = [:]
+
+  // Microphone and speaker (MicroSIP's two sliders): mute, volume, live level.
+  private let audioCard = UIStackView()
+  private var audioRows: [AudioRow] = [] // 0 the microphone, 1 the speaker
+  private var meterTimer: Timer?
   private let transferLabel = UILabel()
   private let moreLabel = UILabel()
   private var moreButton: UIButton!
@@ -174,10 +179,12 @@ final class CallViewController: UIViewController {
       DispatchQueue.main.async { self?.render(s) }
     }
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.updateTimer() }
+    meterTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.renderLevels() }
   }
 
   deinit {
     timer?.invalidate()
+    meterTimer?.invalidate()
     if let l = listener { MedutBridge.shared.removeListener(l) }
   }
 
@@ -281,18 +288,18 @@ final class CallViewController: UIViewController {
     avatarForWaiting = s.waiting != nil
     applyAvatar()
 
-    setDock("mute", s.muted ? "mic.slash.fill" : "mic.fill", s.label("mute", "Mute"), on: s.muted)
+    setDock("keypad", "circle.grid.3x3.fill", s.label("keypad", "Keypad"), on: false)
+    renderAudio(s)
     let routeLabel = s.route == "bluetooth" ? s.label("bluetooth", "Bluetooth")
       : s.route == "wired" ? s.label("headset", "Headset") : s.label("speaker", "Speaker")
     setDock("speaker", s.route == "bluetooth" ? "headphones" : "speaker.wave.2.fill", routeLabel,
             on: s.route == "speaker" || s.route == "bluetooth")
-    // Record sits in the dock (red while recording), the keypad in More;
-    // with recording turned off the keypad keeps its place.
+    // Record sits in the dock (red while recording); with recording turned
+    // off its place goes.
+    if let cell = dock["third"]?.0.superview, cell.isHidden == s.canRecord { cell.isHidden = !s.canRecord }
     if s.canRecord {
       setDock("third", "record.circle", s.recording ? s.label("stopRecord", "Stop rec") : s.label("record", "Record"),
               on: s.recording, onBg: Ink.end, onTint: .white)
-    } else {
-      setDock("third", "circle.grid.3x3.fill", s.label("keypad", "Keypad"), on: false)
     }
     setDock("hold", "pause.fill", s.held ? s.label("resume", "Resume") : s.label("hold", "Hold"), on: s.held)
     // Hold and Transfer wait, greyed, for the far end to answer.
@@ -438,9 +445,9 @@ final class CallViewController: UIViewController {
     guard let key = sender.accessibilityIdentifier else { return }
     let s = snap
     switch key {
-    case "mute": PhoneEngine.shared.action(s.muted ? "unmute" : "mute")
+    case "keypad": showKeypad(true)
     case "speaker": chooseRoute(s, from: sender)
-    case "third": if s.canRecord { PhoneEngine.shared.action("record") } else { showKeypad(true) }
+    case "third": if s.canRecord { PhoneEngine.shared.action("record") }
     case "hold": PhoneEngine.shared.action(s.held ? "unhold" : "hold")
     default: break
     }
@@ -454,11 +461,6 @@ final class CallViewController: UIViewController {
     menu.addAction(UIAlertAction(title: s.label("addCall", "Add call"), style: .default) { [weak self] _ in
       self?.showKeypad(true, addCall: true)
     })
-    if s.canRecord {
-      menu.addAction(UIAlertAction(title: s.label("keypad", "Keypad"), style: .default) { [weak self] _ in
-        self?.showKeypad(true)
-      })
-    }
     menu.addAction(UIAlertAction(title: s.label("message", "Message"), style: .default) { [weak self] _ in
       // The conversation is in the app.
       PhoneEngine.shared.action("message")
@@ -786,7 +788,11 @@ final class CallViewController: UIViewController {
     caller.setCustomSpacing(14, after: statusLabel)
     caller.setCustomSpacing(12, after: qualityPill)
 
-    // The dock: Mute, Speaker, Keypad, Hold.
+    // The microphone and speaker rows, in a card above the dock.
+    buildAudioCard()
+
+    // The dock: Keypad, Speaker (the audio route), Record, Hold. Mute is the
+    // microphone row of the audio card above it.
     let dockRow = UIStackView()
     dockRow.axis = .horizontal
     dockRow.distribution = .fillEqually
@@ -794,7 +800,7 @@ final class CallViewController: UIViewController {
     dockRow.layoutMargins = UIEdgeInsets(top: 14, left: 6, bottom: 12, right: 6)
     dockRow.backgroundColor = Ink.dock
     dockRow.layer.cornerRadius = 28
-    for key in ["mute", "speaker", "third", "hold"] {
+    for key in ["keypad", "speaker", "third", "hold"] {
       let b = roundButton(54, symbol: "mic.fill", bg: Ink.fill, tint: Ink.text, action: #selector(tapDock(_:)))
       b.accessibilityIdentifier = key
       let l = UILabel()
@@ -856,6 +862,8 @@ final class CallViewController: UIViewController {
     stack.addArrangedSubview(xferBar)
     stack.setCustomSpacing(12, after: caller)
     stack.addArrangedSubview(spacerMid)
+    stack.addArrangedSubview(audioCard)
+    stack.setCustomSpacing(12, after: audioCard)
     stack.addArrangedSubview(dockRow)
     stack.setCustomSpacing(18, after: dockRow)
     stack.addArrangedSubview(bottom)
@@ -1094,6 +1102,104 @@ final class CallViewController: UIViewController {
     return s
   }
 
+  // MARK: Microphone and speaker
+
+  private func buildAudioCard() {
+    audioCard.axis = .vertical
+    audioCard.spacing = 10
+    audioCard.isLayoutMarginsRelativeArrangement = true
+    audioCard.layoutMargins = UIEdgeInsets(top: 10, left: 12, bottom: 12, right: 14)
+    audioCard.backgroundColor = Ink.dock
+    audioCard.layer.cornerRadius = 20
+    for (i, mic) in [true, false].enumerated() {
+      let row = AudioRow()
+      row.mute.tag = i
+      row.mute.tintColor = Ink.text
+      row.mute.backgroundColor = Ink.fill
+      row.mute.layer.cornerRadius = 12
+      row.mute.widthAnchor.constraint(equalToConstant: 44).isActive = true
+      row.mute.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      row.mute.addTarget(self, action: #selector(tapAudioMute(_:)), for: .touchUpInside)
+      style(row.title, 12.5, .bold)
+      row.title.textAlignment = .natural
+      row.value.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+      row.value.textColor = Ink.text2
+      row.slider.tag = i
+      row.slider.minimumValue = -20
+      row.slider.maximumValue = 20
+      row.slider.value = mic ? PhoneEngine.shared.micGain : PhoneEngine.shared.speakerGain
+      row.slider.minimumTrackTintColor = Ink.good
+      row.slider.maximumTrackTintColor = Ink.tint(0.25)
+      row.slider.thumbTintColor = Ink.text
+      row.slider.addTarget(self, action: #selector(slideGain(_:)), for: .valueChanged)
+      row.track.backgroundColor = Ink.tint(0.10)
+      row.track.bar.backgroundColor = Ink.good
+      row.track.heightAnchor.constraint(equalToConstant: 5).isActive = true
+      let head = UIStackView(arrangedSubviews: [row.title, row.value])
+      head.axis = .horizontal
+      let column = UIStackView(arrangedSubviews: [head, row.slider, row.track])
+      column.axis = .vertical
+      column.spacing = 4
+      row.box.addArrangedSubview(row.mute)
+      row.box.addArrangedSubview(column)
+      row.box.axis = .horizontal
+      row.box.alignment = .center
+      row.box.spacing = 12
+      audioRows.append(row)
+      audioCard.addArrangedSubview(row.box)
+    }
+  }
+
+  @objc private func tapAudioMute(_ sender: UIButton) {
+    let s = snap
+    if sender.tag == 0 {
+      PhoneEngine.shared.action(s.muted ? "unmute" : "mute")
+    } else {
+      PhoneEngine.shared.action(s.speakerMuted ? "unmuteSpeaker" : "muteSpeaker")
+    }
+  }
+
+  /// 1 dB steps, heard at once and kept for the next call.
+  @objc private func slideGain(_ sender: UISlider) {
+    let db = sender.value.rounded()
+    sender.value = db
+    if sender.tag == 0 { PhoneEngine.shared.setGains(mic: db) } else { PhoneEngine.shared.setGains(speaker: db) }
+    renderAudio(snap)
+  }
+
+  private func renderAudio(_ s: CallSnapshot) {
+    guard audioRows.count == 2 else { return }
+    let rows: [(AudioRow, Bool, String, Float, String, String)] = [
+      (audioRows[0], s.muted, s.label("microphone", "Microphone"), PhoneEngine.shared.micGain, "mic.fill", "mic.slash.fill"),
+      (audioRows[1], s.speakerMuted, s.label("speakerDevice", "Speaker"), PhoneEngine.shared.speakerGain, "speaker.wave.2.fill", "speaker.slash.fill"),
+    ]
+    for (row, muted, name, gain, on, off) in rows {
+      let db = Int(gain.rounded())
+      row.title.text = name
+      row.value.text = muted ? s.label("muted", "Muted") : "\(db > 0 ? "+" : "")\(db) dB"
+      if !row.slider.isTracking { row.slider.value = Float(db) }
+      row.slider.accessibilityLabel = name
+      row.mute.setImage(UIImage(systemName: muted ? off : on, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
+      row.mute.backgroundColor = muted ? Ink.text : Ink.fill
+      row.mute.tintColor = muted ? Ink.ground : Ink.text
+      row.mute.accessibilityLabel = "\(muted ? s.label("unmute", "Unmute") : s.label("mute", "Mute")) · \(name)"
+      row.box.alpha = muted ? 0.6 : 1
+    }
+    // No audio while ringing out: only the volume to set, so it shows dimmed.
+    audioCard.alpha = s.phase == "active" || s.phase == "held" ? 1 : 0.7
+  }
+
+  /// The meters: dBov to 0...1 across the useful range, -60 dBov (a quiet room) to 0.
+  private func renderLevels() {
+    guard audioRows.count == 2, !stack.isHidden else { return }
+    let l = PhoneEngine.shared.levels()
+    for (row, dbov) in [(audioRows[0], l?.mic), (audioRows[1], l?.speaker)] {
+      let f = dbov.map { CGFloat(min(max(($0 + 60) / 60, 0), 1)) } ?? 0
+      row.track.fraction = f
+      row.track.bar.backgroundColor = f > 0.9 ? Ink.fair : Ink.good
+    }
+  }
+
   private func setDock(_ key: String, _ symbol: String, _ title: String, on: Bool,
                        onBg: UIColor? = nil, onTint: UIColor? = nil) {
     guard let (b, l) = dock[key] else { return }
@@ -1262,5 +1368,38 @@ final class QualityBarsView: UIView {
       UIBezierPath(roundedRect: r, cornerRadius: barWidth / 2).fill()
       x += barWidth + gap
     }
+  }
+}
+
+/// One row of the call screen's audio card: mute, name and volume, the
+/// slider, and the live level under it.
+private final class AudioRow {
+  let box = UIStackView()
+  let mute = UIButton(type: .system)
+  let title = UILabel()
+  let value = UILabel()
+  let slider = UISlider()
+  let track = LevelTrack()
+}
+
+/// A level meter: a bar filling [fraction] of the track, from the left in
+/// every language like a meter.
+private final class LevelTrack: UIView {
+  let bar = UIView()
+  var fraction: CGFloat = 0 { didSet { if fraction != oldValue { setNeedsLayout() } } }
+
+  init() {
+    super.init(frame: .zero)
+    clipsToBounds = true
+    layer.cornerRadius = 2.5
+    bar.layer.cornerRadius = 2.5
+    addSubview(bar)
+  }
+
+  required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    bar.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
   }
 }

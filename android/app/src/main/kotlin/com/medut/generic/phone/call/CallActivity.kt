@@ -28,6 +28,7 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -179,6 +180,22 @@ class CallActivity : Activity() {
     private lateinit var encrypted: TextView
     private lateinit var rec: TextView
     private val dock = mutableMapOf<String, Pair<ImageView, TextView>>()
+
+    // Microphone and speaker (MicroSIP's two sliders): mute, volume, live level.
+    private class AudioRow(val mute: ImageView, val title: TextView, val value: TextView, val seek: SeekBar, val level: View, val box: View) {
+        var dragging = false
+    }
+    private lateinit var micRow: AudioRow
+    private lateinit var spkRow: AudioRow
+    private lateinit var audioCard: LinearLayout
+
+    /** Reads the levels a few times a second while the call has audio. */
+    private val meters = object : Runnable {
+        override fun run() {
+            renderLevels()
+            ui.postDelayed(this, 150)
+        }
+    }
     private lateinit var transfer: TextView
     private lateinit var more: TextView
 
@@ -255,10 +272,12 @@ class CallActivity : Activity() {
         isForeground = true
         PhoneEngine.onCallScreenShown()
         ui.post(ticker)
+        ui.post(meters)
     }
 
     override fun onPause() {
         ui.removeCallbacks(ticker)
+        ui.removeCallbacks(meters)
         isForeground = false
         PhoneEngine.onCallScreenShown()
         super.onPause()
@@ -479,7 +498,8 @@ class CallActivity : Activity() {
             xferBar.visibility = View.GONE
         }
 
-        setDock("mute", if (s.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, s.label("mute", "Mute"), s.muted)
+        setDock("keypad", R.drawable.ic_dialpad, s.label("keypad", "Keypad"), false)
+        renderAudio(s)
         val routeIcon = if (s.route == "bluetooth") R.drawable.ic_bluetooth else R.drawable.ic_speaker
         val routeLabel = when (s.route) {
             "bluetooth" -> s.label("bluetooth", "Bluetooth")
@@ -487,14 +507,13 @@ class CallActivity : Activity() {
             else -> s.label("speaker", "Speaker")
         }
         setDock("speaker", routeIcon, routeLabel, s.route == "speaker" || s.route == "bluetooth")
-        // Record sits in the dock (red while recording), the keypad in More;
-        // with recording turned off the keypad keeps its place.
+        // Record sits in the dock (red while recording); with recording turned
+        // off its place goes.
+        dock["third"]?.let { (img, _) -> (img.parent as View).visibility = vis(s.canRecord) }
         if (s.canRecord) {
             setDock("third", R.drawable.ic_record,
                 if (s.recording) s.label("stopRecord", "Stop rec") else s.label("record", "Record"),
                 s.recording, onFill = ink.end, onTint = Color.WHITE)
-        } else {
-            setDock("third", R.drawable.ic_dialpad, s.label("keypad", "Keypad"), false)
         }
         setDock("hold", R.drawable.ic_pause, if (s.held) s.label("resume", "Resume") else s.label("hold", "Hold"), s.held)
         // Hold and Transfer wait, greyed, for the far end to answer.
@@ -546,7 +565,7 @@ class CallActivity : Activity() {
         if (sheet == "more") {
             moreAdd.text = s.label("addCall", "Add call")
             moreKeypad.text = s.label("keypad", "Keypad")
-            moreKeypad.visibility = vis(s.canRecord)
+            moreKeypad.visibility = View.GONE // in the dock now
             moreMessage.text = s.label("message", "Message")
         }
     }
@@ -569,9 +588,9 @@ class CallActivity : Activity() {
     private fun onDock(key: String) {
         val s = snap
         when (key) {
-            "mute" -> PhoneEngine.action(if (s.muted) "unmute" else "mute")
+            "keypad" -> openKeypad()
             "speaker" -> chooseRoute(s)
-            "third" -> if (s.canRecord) PhoneEngine.action("record") else openKeypad()
+            "third" -> if (s.canRecord) PhoneEngine.action("record")
             "hold" -> PhoneEngine.action(if (s.held) "unhold" else "hold")
         }
     }
@@ -945,13 +964,14 @@ class CallActivity : Activity() {
             addView(rec)
         }
 
-        // The dock: Mute, Speaker, Keypad, Hold.
+        // The dock: Keypad, Speaker (the audio route), Record, Hold. Mute is the
+        // microphone row of the audio card above it.
         val dockRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(6), dp(14), dp(6), dp(12))
             background = pill(ink.dock, 28f)
         }
-        listOf("mute", "speaker", "third", "hold").forEach { key ->
+        listOf("keypad", "speaker", "third", "hold").forEach { key ->
             val img = icon(R.drawable.ic_mic, 54, oval(ink.fill), ink.text, key) { onDock(key) }
             val (box, label) = cell(img, 11.5f)
             dock[key] = img to label
@@ -988,10 +1008,134 @@ class CallActivity : Activity() {
         call.addView(tags)
         call.addView(xferBar)
         call.addView(spacer())
+        audioCard = buildAudioCard()
+        call.addView(audioCard)
         call.addView(dockRow)
         call.addView(bottom)
         root.addView(call, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         call.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitAvatar() }
+    }
+
+    /** The microphone and speaker rows, in a card above the dock. */
+    private fun buildAudioCard(): LinearLayout {
+        micRow = audioRow(isMic = true)
+        spkRow = audioRow(isMic = false)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(14), dp(12))
+            background = pill(ink.dock, 20f)
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            addView(micRow.box)
+            addView(spkRow.box.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
+        }
+    }
+
+    private fun audioRow(isMic: Boolean): AudioRow {
+        val mute = icon(R.drawable.ic_mic, 44, pill(ink.fill, 12f), ink.text, "") {
+            val s = snap
+            if (isMic) PhoneEngine.action(if (s.muted) "unmute" else "mute")
+            else PhoneEngine.action(if (s.speakerMuted) "unmuteSpeaker" else "muteSpeaker")
+        }
+        val title = text(12.5f, 700).apply {
+            gravity = Gravity.START
+            layoutParams = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val value = text(11.5f, color = ink.text2, mono = true)
+        val seek = SeekBar(this).apply {
+            max = 40 // -20..+20 dB in 1 dB steps
+            progress = ((if (isMic) PhoneEngine.micGain else PhoneEngine.speakerGain) + 20f).toInt()
+            progressTintList = ColorStateList.valueOf(ink.good)
+            progressBackgroundTintList = ColorStateList.valueOf(ink.tint(0x40))
+            thumbTintList = ColorStateList.valueOf(ink.text)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        // The live level, left to right in every language like a meter.
+        val level = View(this).apply {
+            background = pill(ink.good, 3f)
+            pivotX = 0f
+            scaleX = 0f
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val track = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = pill(ink.tint(0x1A), 3f)
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(5)).apply { marginStart = dp(8); marginEnd = dp(8) }
+            addView(level)
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
+            addView(title)
+            addView(value)
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) }
+            addView(head)
+            addView(seek)
+            addView(track)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(mute)
+            addView(column)
+        }
+        val row = AudioRow(mute, title, value, seek, level, box)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val db = (p - 20).toFloat()
+                // Heard at once, and kept for the next call.
+                if (isMic) PhoneEngine.setGains(mic = db) else PhoneEngine.setGains(speaker = db)
+                renderAudio(snap)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) { row.dragging = true }
+            override fun onStopTrackingTouch(bar: SeekBar) { row.dragging = false }
+        })
+        return row
+    }
+
+    private fun renderAudio(s: CallSnapshot) {
+        if (!::micRow.isInitialized) return
+        fun paint(row: AudioRow, muted: Boolean, name: String, gain: Float, on: Int, off: Int) {
+            row.title.text = name
+            val db = gain.toInt()
+            row.value.text = if (muted) s.label("muted", "Muted") else "${if (db > 0) "+" else ""}$db dB"
+            if (!row.dragging) row.seek.progress = db + 20
+            row.seek.contentDescription = name
+            row.mute.setImageResource(if (muted) off else on)
+            row.mute.background = pill(if (muted) ink.text else ink.fill, 12f)
+            row.mute.imageTintList = ColorStateList.valueOf(if (muted) ink.ground else ink.text)
+            row.mute.contentDescription = "${if (muted) s.label("unmute", "Unmute") else s.label("mute", "Mute")} · $name"
+            row.box.alpha = if (muted) 0.6f else 1f
+        }
+        paint(micRow, s.muted, s.label("microphone", "Microphone"), PhoneEngine.micGain, R.drawable.ic_mic, R.drawable.ic_mic_off)
+        paint(spkRow, s.speakerMuted, s.label("speakerDevice", "Speaker"), PhoneEngine.speakerGain, R.drawable.ic_speaker, R.drawable.ic_speaker_off)
+        // No audio while ringing out: nothing to set yet but the volume, so it shows dimmed.
+        audioCard.alpha = if (s.phase == "active" || s.phase == "held") 1f else 0.7f
+    }
+
+    /** dBov to 0..1 across the useful range: -60 dBov (a quiet room) to 0. */
+    private fun fill(dbov: Float) = ((dbov + 60f) / 60f).coerceIn(0f, 1f)
+
+    private fun renderLevels() {
+        if (!::micRow.isInitialized || call.visibility != View.VISIBLE) return
+        val l = PhoneEngine.levels()
+        fun show(row: AudioRow, dbov: Float?) {
+            val f = if (dbov == null) 0f else fill(dbov)
+            row.level.scaleX = f
+            val color = if (f > 0.9f) ink.fair else ink.good
+            if (row.level.tag != color) { // a new drawable only when the colour changes
+                row.level.tag = color
+                row.level.background = pill(color, 3f)
+            }
+        }
+        show(micRow, l?.first)
+        show(spkRow, l?.second)
     }
 
     /** The avatar steps aside for the call-waiting card, and when there is no room for it. */
