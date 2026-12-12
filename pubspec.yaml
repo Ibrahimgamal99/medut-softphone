@@ -1,7 +1,7 @@
 name: medut_phone
 description: "Medut — a softphone for any SIP PBX, built on Medut-SDK."
 publish_to: "none"
-version: 0.3.2+9
+version: 0.4.0+10
 
 environment:
   sdk: ^3.10.0
