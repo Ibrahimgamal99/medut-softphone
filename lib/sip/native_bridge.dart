@@ -123,6 +123,10 @@ class NativeBridge {
   }
 
   Future<void> cancelProbe(String id) => _invoke('cancelProbe', {'id': id});
+
+  /// The network's DNS servers (Android), for the sign-in check's SRV lookup.
+  Future<List<String>> dnsServers() async =>
+      (await _invoke<List<Object?>>('dnsServers'))?.whereType<String>().toList() ?? const [];
   Future<void> retry(String id) => _invoke('retry', {'id': id});
 
   Future<void> dial(String number, {String? accountId, String? name}) =>

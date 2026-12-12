@@ -417,6 +417,7 @@
   "probeRefused": "被拒绝",
   "probeNotTls": "非 TLS",
   "probeNoSip": "未找到",
+  "probeNotEncrypted": "未加密",
   "checkAllAtOnce": "所有方式会同时尝试，并保留最先响应的方式。",
   "failNoAnswerTitle": "{server} 没有响应",
   "failNoAnswerAll": "我们尝试了安全连接（TLS）、TCP、UDP 和网页链接，均无响应。",

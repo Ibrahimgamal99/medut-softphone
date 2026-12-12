@@ -12,6 +12,7 @@ import '../core/db.dart';
 import '../core/people.dart';
 import '../core/settings.dart';
 import '../desktop/platform.dart';
+import 'dns_srv.dart';
 import 'native_bridge.dart';
 import 'probe.dart';
 import 'tones.dart';
@@ -387,8 +388,11 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Checks how [host] can be reached (TLS, TCP, UDP, web link) without
   /// signing in: see probe.dart.
-  Future<ProbeReport> probe(String host, {int port = 0, ProbeListener? onStep}) =>
-      probeServer(host, port: port, onStep: onStep);
+  Future<ProbeReport> probe(String host, {int port = 0, ProbeListener? onStep}) {
+    // Android has no resolv.conf: the SRV lookup asks the network's DNS servers.
+    if (Platform.isAndroid) dnsServersHook ??= _bridge.dnsServers;
+    return probeServer(host, port: port, onStep: onStep);
+  }
 
   /// Drops a tried account that was not saved (failed, or the user left).
   void cancelProbe(String id) {

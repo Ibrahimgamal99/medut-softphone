@@ -417,6 +417,7 @@
   "probeRefused": "abgelehnt",
   "probeNotTls": "kein TLS",
   "probeNoSip": "nicht gefunden",
+  "probeNotEncrypted": "nicht verschlüsselt",
   "checkAllAtOnce": "Alle Wege werden gleichzeitig probiert. Der erste, der antwortet, wird behalten.",
   "failNoAnswerTitle": "{server} antwortet nicht",
   "failNoAnswerAll": "Wir haben sicher (TLS), TCP, UDP und Web-Links probiert. Keiner davon hat geantwortet.",

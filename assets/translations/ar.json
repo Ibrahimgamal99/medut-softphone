@@ -417,6 +417,7 @@
   "probeRefused": "مرفوض",
   "probeNotTls": "ليس TLS",
   "probeNoSip": "غير موجود",
+  "probeNotEncrypted": "غير مشفّر",
   "checkAllAtOnce": "تُجرَّب كل الطرق في الوقت نفسه، ويُحتفظ بأول طريقة تستجيب.",
   "failNoAnswerTitle": "لم يستجب {server}",
   "failNoAnswerAll": "جرّبنا الاتصال الآمن (TLS) وTCP وUDP وروابط الويب، ولم يستجب أي منها.",

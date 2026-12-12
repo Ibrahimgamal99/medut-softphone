@@ -417,6 +417,7 @@
   "probeRefused": "reddedildi",
   "probeNotTls": "TLS değil",
   "probeNoSip": "bulunamadı",
+  "probeNotEncrypted": "şifresiz",
   "checkAllAtOnce": "Tüm yollar aynı anda denenir. İlk yanıt veren kullanılır.",
   "failNoAnswerTitle": "{server} sunucusu yanıt vermedi",
   "failNoAnswerAll": "Güvenli (TLS), TCP, UDP ve web bağlantılarını denedik. Hiçbiri yanıt vermedi.",

@@ -417,6 +417,7 @@
   "probeRefused": "رد شد",
   "probeNotTls": "TLS نیست",
   "probeNoSip": "پیدا نشد",
+  "probeNotEncrypted": "رمزگذاری‌نشده",
   "checkAllAtOnce": "همه راه‌ها هم‌زمان امتحان می‌شوند. اولین راهی که پاسخ دهد نگه داشته می‌شود.",
   "failNoAnswerTitle": "{server} پاسخ نداد",
   "failNoAnswerAll": "اتصال امن (TLS)، TCP، UDP و پیوندهای وب را امتحان کردیم. هیچ‌کدام پاسخ ندادند.",

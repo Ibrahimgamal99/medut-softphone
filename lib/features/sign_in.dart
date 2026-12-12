@@ -297,9 +297,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       resolved = report.resolved;
       _found = report.hits;
       tries = [for (final h in report.hits) _config(h.transport, url: h.url)];
-      // Nothing answered a check: the server may sit behind SIP DNS (SRV)
-      // records, which only a real sign-in follows.
-      if (tries.isEmpty) tries = [for (final t in const ['tls', 'tcp', 'udp']) _config(t)];
+      // No TLS, TCP or UDP check answered: the server may sit behind SIP DNS
+      // (SRV) records this device couldn't read, which a real sign-in
+      // follows. Tried after any web link found.
+      if (!report.hits.any((h) => const {'tls', 'tcp', 'udp'}.contains(h.transport))) {
+        tries = [...tries, for (final t in const ['tls', 'tcp', 'udp']) _config(t)];
+      }
     } else {
       tries = [_config(_opts.transport)];
     }
@@ -659,7 +662,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                   'wss' => 'stepWss'.tr(),
                   _ => k.toUpperCase(),
                 },
-                port: k == 'dns' ? '' : port(k),
+                port: k == 'dns' ? '' : _foundPort(k) ?? port(k),
                 result: _probeWords(k),
                 monoResult: k == 'dns' || (k == 'wss' && _steps[k]?.$1 == CheckState.ok),
               ),
@@ -687,11 +690,26 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     ];
   }
 
+  /// Where a check answered when that is not the usual port: a SIP DNS (SRV)
+  /// target, or the web link's port.
+  String? _foundPort(String k) {
+    final s = _steps[k];
+    if (s == null || s.$1 != CheckState.ok || s.$3.isEmpty) return null;
+    if (k != 'wss') return s.$3;
+    final u = Uri.tryParse(s.$3);
+    if (u == null) return null;
+    return '${u.hasPort ? u.port : (u.scheme == 'ws' ? 80 : 443)}';
+  }
+
   String _probeWords(String k) {
     final s = _steps[k];
     if (s == null || s.$1 == CheckState.running || s.$1 == CheckState.skipped) return '';
     if (k == 'dns') return s.$3;
-    if (k == 'wss' && s.$1 == CheckState.ok) return s.$3;
+    if (k == 'wss' && s.$1 == CheckState.ok) {
+      final u = Uri.tryParse(s.$3);
+      final path = (u?.path ?? '').isEmpty ? '/' : u!.path;
+      return s.$2 == 'plain' ? '$path · ${'probeNotEncrypted'.tr()}' : path;
+    }
     return switch (s.$2) {
       'answered' => 'probeAnswered'.tr(),
       'badCert' => 'probeBadCert'.tr(),

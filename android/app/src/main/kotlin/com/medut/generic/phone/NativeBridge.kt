@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -79,6 +80,14 @@ object NativeBridge {
                         val acct = AccountCfg(EngineConfig.fromMap(call.argument<Map<String, Any?>>("account") ?: emptyMap<String, Any?>()))
                         val timeout = (call.argument<Number>("timeoutMs") ?: 8000).toLong()
                         engine.tryRegister(acct, timeout) { result.success(it) }
+                    }
+                    // The network's own DNS servers, for the sign-in check's SIP
+                    // DNS (SRV) lookup: Android has no resolv.conf to read.
+                    "dnsServers" -> {
+                        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                        val servers = cm?.activeNetwork?.let { cm.getLinkProperties(it) }?.dnsServers
+                            ?.mapNotNull { it.hostAddress } ?: emptyList()
+                        result.success(servers)
                     }
                     "cancelProbe" -> {
                         engine.cancelProbe(call.argument<String>("id") ?: "")
