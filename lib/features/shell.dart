@@ -35,10 +35,12 @@ class HomeShell extends ConsumerStatefulWidget {
   /// Room for both columns: the tabs at a phone's width or more, and the keypad.
   static const twoColumnsFrom = 800.0;
 
-  /// In two columns the tabs grow to this and the keypad keeps [paneWidth];
-  /// a wider window keeps the pair in the middle.
-  static const tabsMaxWidth = 720.0;
-  static const paneWidth = 400.0;
+  /// In two columns the keypad (or the call) takes about a third of the
+  /// window, in these bounds, and the tabs the rest: the pair fills any
+  /// screen, a maximised window too.
+  static const paneMinWidth = 400.0;
+  static const paneMaxWidth = 560.0;
+  static double paneWidthFor(double width) => (width * 0.34).clamp(paneMinWidth, paneMaxWidth);
 
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
@@ -125,7 +127,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       final two = c.maxWidth >= HomeShell.twoColumnsFrom;
       _twoColumns = two;
       _paneShowsCall(two && current && ref.read(sipProvider).hasCall);
-      return _desktop(context, two);
+      return _desktop(context, two, c.maxWidth);
     });
   }
 
@@ -133,7 +135,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// tabs and the keypad (or the call) side by side. Both are the same
   /// widgets in the same places, so going from one to the other (maximising)
   /// only lays them out again.
-  Widget _desktop(BuildContext context, bool two) {
+  Widget _desktop(BuildContext context, bool two, double width) {
     final t = context.t;
     final sip = ref.watch(sipProvider);
     final tabs = two ? _paneTabs : _Tab.values;
@@ -141,37 +143,32 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final dialer = DialerScreen(key: _dialerKey, addCallMode: _addCallMode, onShow: () => _selectTab(_Tab.keypad));
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: two ? HomeShell.tabsMaxWidth + 1 + HomeShell.paneWidth : double.infinity),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: Column(children: [
+              if (!sip.online) const OfflineBar(),
               Expanded(
-                child: Column(children: [
-                  if (!sip.online) const OfflineBar(),
-                  Expanded(
-                    child: FloatingCallLayer(
-                      enabled: !two,
-                      child: IndexedStack(index: _Tab.values.indexOf(shown), children: [
-                        if (two) const SizedBox.shrink() else dialer,
-                        const ActivityScreen(),
-                        const ContactsScreen(),
-                        const SettingsScreen(),
-                      ]),
-                    ),
-                  ),
-                  _BottomNav(tabs: tabs, current: shown, onTap: _selectTab, tokens: t),
-                ]),
-              ),
-              if (two) ...[
-                VerticalDivider(width: 1, color: t.border),
-                SizedBox(
-                  width: HomeShell.paneWidth,
-                  child: sip.hasCall ? const DesktopCallView(embedded: true) : dialer,
+                child: FloatingCallLayer(
+                  enabled: !two,
+                  child: IndexedStack(index: _Tab.values.indexOf(shown), children: [
+                    if (two) const SizedBox.shrink() else dialer,
+                    const ActivityScreen(),
+                    const ContactsScreen(),
+                    const SettingsScreen(),
+                  ]),
                 ),
-              ],
+              ),
+              _BottomNav(tabs: tabs, current: shown, onTap: _selectTab, tokens: t),
             ]),
           ),
-        ),
+          if (two) ...[
+            VerticalDivider(width: 1, color: t.border),
+            SizedBox(
+              width: HomeShell.paneWidthFor(width),
+              child: sip.hasCall ? const DesktopCallView(embedded: true) : dialer,
+            ),
+          ],
+        ]),
       ),
     );
   }

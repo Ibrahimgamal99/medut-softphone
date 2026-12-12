@@ -384,7 +384,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
       // menu does. The keys give way to the lines above (offline, the battery
       // card) so one whole match still fits; they never move while typing.
       Expanded(
-        child: LayoutBuilder(builder: (context, box) => Column(children: [
+        child: _middle(LayoutBuilder(builder: (context, box) => Column(children: [
           Expanded(
             child: matches.isEmpty
                 ? GestureDetector(onLongPress: _paste, behavior: HitTestBehavior.opaque)
@@ -454,21 +454,29 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
             onClear: _clear,
             maxKey: _Keypad.keyFor(box.maxHeight - _aboveKeys - (chooseFrom ? _callFromHeight : 0)),
           ),
-        ])),
+        ]))),
       ),
     ]);
-    // A phone keeps the keys low, under the thumb. A computer's tall,
-    // wide pane (a maximised window) holds them as one block in the
-    // middle: the avatar lined up over the keys, not off at the edge.
+    // A phone keeps the keys low, under the thumb. A computer's pane, as
+    // wide and tall as the screen in a maximised window, holds them as one
+    // block across the middle, the avatar lined up over the keys: the
+    // avatar's row at the top, level with the tabs' header beside it, and
+    // the number and keys in the middle of the room under it ([_middle]).
     if (!isDesktop) return body;
-    return Center(
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: _blockWidth, maxHeight: _blockHeight), child: body),
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: _blockWidth), child: body),
     );
   }
 
+  /// The number and the keys: on a computer, in the middle of the room
+  /// under the header, at most [_keysHeight] tall, however tall the window.
+  static Widget _middle(Widget keys) =>
+      isDesktop ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: _keysHeight), child: keys)) : keys;
+
   /// The keypad's block on a computer, at most.
-  static const _blockWidth = 360.0;
-  static const _blockHeight = 720.0;
+  static const _blockWidth = 440.0;
+  static const _keysHeight = 760.0;
 
   /// Above the keys: one match row (56 + the list's 8), the number (62),
   /// the gap, the name line and the gap under it.
@@ -654,7 +662,7 @@ class _Keypad extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     return LayoutBuilder(builder: (context, box) {
-      final size = [(box.maxWidth - 48) / 3.76, MediaQuery.sizeOf(context).height * 0.092, maxKey].reduce(math.min).clamp(54.0, 78.0);
+      final size = [(box.maxWidth - 48) / 3.76, MediaQuery.sizeOf(context).height * 0.092, maxKey].reduce(math.min).clamp(54.0, isDesktop ? 92.0 : 78.0);
       final gap = size * 0.38;
       // 1 2 3 from the left in every language, as on any phone's keypad.
       Widget row(List<Widget> cells) => Row(mainAxisAlignment: MainAxisAlignment.center, textDirection: ui.TextDirection.ltr, children: [

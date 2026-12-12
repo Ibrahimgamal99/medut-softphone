@@ -96,9 +96,14 @@ void main() {
       expect(find.byType(DialerScreen), findsOneWidget);
       expect(tester.state(find.byType(DialerScreen)), same(state));
       expect(number().text, '201');
-      // The pair stays in the middle at most 720 + 1 + 400 wide.
-      expect(tester.getSize(find.byType(DialerScreen)).width, 400);
-      expect(tester.getTopLeft(find.byType(DialerScreen)).dx, (1600 - 1121) / 2 + 721);
+      // The pair fills the window: the keypad about a third, at the end.
+      expect(tester.getSize(find.byType(DialerScreen)).width, HomeShell.paneWidthFor(1600));
+      expect(tester.getTopRight(find.byType(DialerScreen)).dx, 1600);
+      // A narrower two columns: the keypad at its least.
+      tester.view.physicalSize = const Size(900, 760);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(DialerScreen)).width, HomeShell.paneMinWidth);
 
       // Back to one column: the keypad tab, still with the number.
       tester.view.physicalSize = const Size(420, 760);
