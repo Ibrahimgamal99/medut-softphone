@@ -162,14 +162,17 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
   @override
   void onWindowClose() => unawaited(_close());
 
-  /// The size before the maximise button made the window big, to go back to.
+  /// The size before the maximise button made the window big, to go back
+  /// to, and the size it became: resized by hand since, the next press
+  /// grows it again.
   Size? _beforeBig;
+  Size? _bigSize;
 
   /// Maximise doesn't fill the screen: it would be mostly empty, and with
   /// the size limit KWin pins a maximised window to the top-left corner and
   /// snaps it back there when dragged. So the button grows the window to
-  /// [maxSize] as an ordinary window, which moves freely; pressed again, it
-  /// goes back to the size it had.
+  /// [maxSize] as an ordinary window, centred, which moves freely; pressed
+  /// again, it goes back to the size it had, centred too.
   @override
   void onWindowMaximize() => unawaited(_bigOrBack());
 
@@ -180,17 +183,42 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       // The window manager puts the old size back first.
       await Future<void>.delayed(const Duration(milliseconds: 120));
       final now = (await windowManager.getBounds()).size;
-      final big = now.width >= maxSize.width - 8 && now.height >= maxSize.height - 8;
-      if (big) {
-        await windowManager.setSize(_beforeBig ?? normalSize);
-        _beforeBig = null;
+      final big = _bigSize;
+      if (big != null && (now.width - big.width).abs() < 6 && (now.height - big.height).abs() < 6) {
+        // Still as this button made it: back to the size before.
+        final before = _beforeBig ?? normalSize;
+        _beforeBig = _bigSize = null;
+        await _resizeCentred(before);
       } else {
         _beforeBig = now;
-        await windowManager.setSize(maxSize);
+        await _resizeCentred(maxSize);
+        _bigSize = (await windowManager.getBounds()).size;
       }
     } catch (e) {
       debugPrint('maximise: $e');
     }
+  }
+
+  /// On Wayland an app can't place its window; the compositor centres a
+  /// window as it appears (KWin, GNOME). So the window is shown again at its
+  /// new size, which puts it in the middle. Elsewhere it centres itself.
+  static bool get _wayland =>
+      Platform.isLinux &&
+      (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty &&
+      !(Platform.environment['GDK_BACKEND'] ?? '').startsWith('x11');
+
+  Future<void> _resizeCentred(Size size) async {
+    if (_wayland) {
+      await windowManager.hide();
+      await windowManager.setSize(size);
+      await windowManager.show();
+      await windowManager.focus();
+    } else {
+      await windowManager.setSize(size);
+      await windowManager.center();
+    }
+    // The compositor's resize lands a moment later.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
   }
 
   /// The small card was dragged: remember where, for the next time.
