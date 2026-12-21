@@ -57,3 +57,23 @@ String latinDigits(String s) => s.replaceAllMapped(RegExp('[\u0660-\u0669\u06F0-
       final c = m[0]!.codeUnitAt(0);
       return String.fromCharCode(0x30 + c - (c >= 0x06F0 ? 0x06F0 : 0x0660));
     });
+
+/// The search index only. SIP usernames and the original display text stay intact.
+String normalizedSearch(String text) =>
+    latinDigits(text).toLowerCase().replaceAll('ي', 'ی').replaceAll('ك', 'ک');
+
+String dialDigits(String text) {
+  final at = text.indexOf('@');
+  final user = at < 0 ? text : text.substring(0, at);
+  final digits = latinDigits(user);
+  if (!RegExp(r'^[\d\s+*#().-]+$').hasMatch(digits)) return text;
+  return at < 0 ? digits : digits + text.substring(at);
+}
+
+/// Accept literal Unicode and percent-encoded UTF-8 in the same address.
+/// Decoding the entire string with Uri.decodeComponent rejects non-ASCII.
+String decodeAddressPart(String value) {
+  if (!value.contains('%')) return value;
+  if (RegExp(r'%(?![0-9a-fA-F]{2})').hasMatch(value)) throw const FormatException();
+  return value.replaceAllMapped(RegExp(r'(?:%[0-9a-fA-F]{2})+'), (m) => Uri.decodeComponent(m[0]!));
+}

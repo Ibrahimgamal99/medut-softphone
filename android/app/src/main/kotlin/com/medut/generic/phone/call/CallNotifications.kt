@@ -317,7 +317,8 @@ object CallNotifications {
     }
 
     /** A SIP MESSAGE; one notification per conversation. */
-    fun showMessage(context: Context, peer: String, title: String, body: String) {
+    fun showMessage(context: Context, accountId: String, peer: String, title: String, body: String) {
+        val route = "chat:$accountId:$peer"
         val n = NotificationCompat.Builder(context, CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_medut)
             .setContentTitle(title)
@@ -328,20 +329,21 @@ object CallNotifications {
             .setAutoCancel(true)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    context, 40 + (peer.hashCode() and 0xFFFF),
+                    context, 40,
                     Intent(context, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra(MainActivity.EXTRA_ROUTE, "chat:$peer"),
+                        .setAction(route)
+                        .putExtra(MainActivity.EXTRA_ROUTE, route),
                     flags(),
                 ),
             )
             .build()
-        notify(context, 3000 + (peer.hashCode() and 0xFFFF), n)
+        notify(context, 3000, n, route)
     }
 
-    private fun notify(context: Context, id: Int, n: Notification) {
+    private fun notify(context: Context, id: Int, n: Notification, tag: String? = null) {
         try {
-            NotificationManagerCompat.from(context).notify(id, n)
+            NotificationManagerCompat.from(context).notify(tag, id, n)
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted; the in-app screens still work.
         }

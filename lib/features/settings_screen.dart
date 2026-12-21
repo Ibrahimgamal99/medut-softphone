@@ -19,6 +19,7 @@ import '../core/language.dart';
 import '../desktop/desktop_files.dart';
 import '../desktop/desktop_settings.dart';
 import '../desktop/platform.dart';
+import '../enterprise/enterprise.dart';
 import '../sip/native_bridge.dart';
 import '../sip/sip_service.dart';
 import '../sip/tones.dart';
@@ -182,6 +183,12 @@ class SettingsScreen extends ConsumerWidget {
             title: 'yourStatus'.tr(),
             subtitle: statusLabel,
             onTap: () => showMeSheet(context),
+          ),
+          SettingsTile(
+            icon: Icons.business_outlined,
+            tint: t.info,
+            title: 'enterprise'.tr(),
+            onTap: () => open(const EnterpriseScreen()),
           ),
           SettingsTile(
             icon: Icons.schedule,
@@ -951,6 +958,11 @@ class IceServersScreen extends ConsumerWidget {
     final t = context.t;
     final s = ref.watch(settingsProvider);
     final list = s.iceServers;
+    Future<void> persist(List<Map<String, String>> next) async {
+      if (!await s.saveServers(next) && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+      }
+    }
 
     Future<void> edit([int? index]) async {
       final cur = index == null ? <String, String>{} : list[index];
@@ -983,10 +995,10 @@ class IceServersScreen extends ConsumerWidget {
         ),
       );
       if (ok != true || url.text.trim().isEmpty) return;
-      final entry = {'url': url.text.trim(), 'user': user.text.trim(), 'pass': pass.text};
-      final next = [...list];
+      final entry = {if (index != null && list[index]['id'] != null) 'id': list[index]['id']!, 'url': url.text.trim(), 'user': user.text.trim(), 'pass': pass.text};
+      final next = <Map<String, String>>[...list];
       index == null ? next.add(entry) : next[index] = entry;
-      s.iceServers = next;
+      await persist(next);
     }
 
     return Scaffold(
@@ -1017,7 +1029,7 @@ class IceServersScreen extends ConsumerWidget {
                 IconButton(
                   tooltip: 'delete'.tr(),
                   icon: Icon(Icons.delete_outline, color: t.danger),
-                  onPressed: () => s.iceServers = [...list]..removeAt(i),
+                  onPressed: () => persist([...list]..removeAt(i)),
                 ),
               ]),
             ),

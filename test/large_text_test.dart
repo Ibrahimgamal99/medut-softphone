@@ -39,6 +39,10 @@ final _history = [
 
 class _FakeDb extends ChangeNotifier implements LocalDb {
   @override
+  Future<HistoryPage> historyPage(HistoryQuery query, {HistoryCursor? after, int limit = 300}) async =>
+      HistoryPage(_history, const []);
+
+  @override
   Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => _history;
 
   @override

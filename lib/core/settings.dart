@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'accounts.dart';
+import 'bidi.dart';
 
 /// Your status. Available: registered, so calls to your extension ring,
 /// but out of the queues. Ready: in the queues as well. Do not disturb:
@@ -19,7 +21,7 @@ class Watched {
 
   Map<String, dynamic> toJson() => {'name': name, 'ext': ext};
   factory Watched.fromJson(Map<String, dynamic> j) =>
-      Watched(name: j['name'] as String? ?? '', ext: j['ext'] as String? ?? '');
+      Watched(name: j['name'] as String? ?? '', ext: latinDigits(j['ext'] as String? ?? ''));
 }
 
 /// "Numbers matching [pattern] go out through [accountId]". The pattern uses
@@ -30,7 +32,8 @@ class DialRule {
   final String accountId;
 
   bool matches(String number) {
-    final n = number.replaceAll(RegExp(r'[\s\-()]'), '');
+    final pattern = latinDigits(this.pattern);
+    final n = latinDigits(number).replaceAll(RegExp(r'[\s\-()]'), '');
     if (!pattern.contains('X')) return n.startsWith(pattern);
     if (n.length != pattern.length) return false;
     for (var i = 0; i < n.length; i++) {
@@ -44,15 +47,19 @@ class DialRule {
     return true;
   }
 
-  Map<String, dynamic> toJson() => {'pattern': pattern, 'accountId': accountId};
+  Map<String, dynamic> toJson() => {'pattern': latinDigits(pattern), 'accountId': accountId};
   factory DialRule.fromJson(Map<String, dynamic> j) =>
-      DialRule(pattern: j['pattern'] as String? ?? '', accountId: j['accountId'] as String? ?? '');
+      DialRule(pattern: latinDigits(j['pattern'] as String? ?? ''), accountId: j['accountId'] as String? ?? '');
 }
 
 class AppSettings extends ChangeNotifier {
   AppSettings._(this._prefs);
 
-  static Future<AppSettings> load() async => AppSettings._(await SharedPreferences.getInstance());
+  static Future<AppSettings> load() async {
+    final settings = AppSettings._(await SharedPreferences.getInstance());
+    await settings.loadServers();
+    return settings;
+  }
 
   final SharedPreferences _prefs;
 
@@ -94,11 +101,15 @@ class AppSettings extends ChangeNotifier {
   DateTime get statusSince => DateTime.fromMillisecondsSinceEpoch(_i('statusSince', 0));
   set statusSince(DateTime v) => _set('statusSince', v.millisecondsSinceEpoch);
 
-  /// Accounts whose queue log-in code was dialed last (rather than log-out),
-  /// so a toggle code such as FreePBX's *45 is only dialed to change it.
-  Set<String> get queueIn => (jsonDecode(_s('queueIn', '[]')) as List).cast<String>().toSet();
-  void setQueueIn(String accountId, bool on) =>
-      _set('queueIn', jsonEncode((on ? ({...queueIn, accountId}) : (queueIn..remove(accountId))).toList()));
+  // Legacy queueIn was only the last attempted command. Never infer that
+  // the exchange accepted it. Confirmations expire when the process stops.
+  Set<String> get queueAttempts => {
+    ...(jsonDecode(_s('queueIn', '[]')) as List).cast<String>(),
+    ...(jsonDecode(_s('queueAttempts', '[]')) as List).cast<String>(),
+  };
+  Future<bool> rememberQueueAttempt(String id) async =>
+      _prefs.setString('queueAttempts', jsonEncode({...queueAttempts, id}.toList()));
+  final Set<String> queueIn = {};
 
   bool get officeHours => _b('officeHours', false);
   set officeHours(bool v) => _set('officeHours', v);
@@ -119,15 +130,17 @@ class AppSettings extends ChangeNotifier {
   MyStatus effectiveStatus([DateTime? now]) {
     if (!officeHours) return status;
     final n = now ?? DateTime.now();
-    final inDay = officeDays.contains(n.weekday);
     int mins(String hhmm) {
       final p = hhmm.split(':');
       return int.parse(p[0]) * 60 + int.parse(p[1]);
     }
 
     final m = n.hour * 60 + n.minute;
-    final inHours = m >= mins(officeStart) && m < mins(officeEnd);
-    return (inDay && inHours) ? status : MyStatus.dnd;
+    final start = mins(officeStart), end = mins(officeEnd);
+    final weekday = n.weekday;
+    final day = start > end && m < end ? (weekday + 5) % 7 + 1 : weekday;
+    final inHours = start > end ? m >= start || m < end : m >= start && m < end;
+    return officeDays.contains(day) && inHours ? status : MyStatus.dnd;
   }
 
   // Ringing
@@ -175,15 +188,64 @@ class AppSettings extends ChangeNotifier {
   set callBubble(bool v) => _set('callBubble', v);
   bool get showCallQuality => _b('showCallQuality', true);
   set showCallQuality(bool v) => _set('showCallQuality', v);
-  Set<String> get blocked => (jsonDecode(_s('blocked', '[]')) as List).cast<String>().toSet();
+  Set<String> get blocked => (jsonDecode(_s('blocked', '[]')) as List).cast<String>().map(dialDigits).toSet();
   set blocked(Set<String> v) => _set('blocked', jsonEncode(v.toList()));
 
   // Network (applies to every account)
-  /// Extra STUN / TURN servers: [{url, user, pass}].
-  List<Map<String, String>> get iceServers => (jsonDecode(_s('iceServers', '[]')) as List)
-      .map((e) => Map<String, String>.from(e as Map))
-      .toList();
-  set iceServers(List<Map<String, String>> v) => _set('iceServers', jsonEncode(v));
+  // Store the entire list as a single secure item. A replaced server and
+  // its password cannot get out of sync, and deleting it leaves no orphan.
+  static const _vault = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+  );
+  static const _iceKey = 'medut.ice.v1';
+  bool serversUnavailable = false;
+  bool _savingServers = false;
+  List<Map<String, String>> _servers = [];
+  List<Map<String, String>> get iceServers => [for (final s in _servers) {...s}];
+
+  Future<void> loadServers() async {
+    try {
+      final old = _prefs.getString('iceServers');
+      final stored = _prefs.getBool('secureIce') == true || old != null ? await _vault.read(key: _iceKey) : null;
+      if (stored == null && _prefs.getBool('secureIce') == true && old == null) {
+        throw StateError('Unavailable server settings');
+      }
+      final list = [for (final item in jsonDecode(stored ?? old ?? '[]') as List)
+        Map<String, String>.from(item as Map)];
+      serversUnavailable = false;
+      if (old != null) {
+        if (!await saveServers(list)) throw StateError('Migration failed');
+      } else {
+        _servers = list;
+      }
+    } catch (_) {
+      serversUnavailable = true;
+    }
+    notifyListeners();
+  }
+
+  Future<bool> saveServers(List<Map<String, String>> list) async {
+    if (_savingServers || serversUnavailable) return false;
+    _savingServers = true;
+    try {
+      final next = [for (final s in list)
+        {...s, 'id': s['id'] ?? '${SipAccountConfig.newId()}-${list.indexOf(s)}'}];
+      final raw = jsonEncode(next);
+      await _vault.write(key: _iceKey, value: raw);
+      if (await _vault.read(key: _iceKey) != raw) return false;
+      if (!await _prefs.setBool('secureIce', true)) return false;
+      if (_prefs.containsKey('iceServers') && !await _prefs.remove('iceServers')) return false;
+      _servers = next;
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _savingServers = false;
+    }
+  }
+
   /// Media only through TURN (ICE relay policy): for networks that block P2P.
   bool get forceRelay => _b('forceRelay', false);
   set forceRelay(bool v) => _set('forceRelay', v);
@@ -249,9 +311,12 @@ class AppSettings extends ChangeNotifier {
   }
 
   // Diagnostics
+  bool get globalHotkeys => _b('globalHotkeys', false);
+  set globalHotkeys(bool v) => _set('globalHotkeys', v);
+
   bool get debugLogging => _b('debugLogging', false);
   set debugLogging(bool v) => _set('debugLogging', v);
-  bool get traceSip => _b('traceSip', true);
+  bool get traceSip => _b('traceSip', false);
   set traceSip(bool v) => _set('traceSip', v);
 
   // Team
@@ -260,11 +325,11 @@ class AppSettings extends ChangeNotifier {
       .toList();
   set watched(List<Watched> v) => _set('watched', jsonEncode(v.map((e) => e.toJson()).toList()));
 
-  Set<String> get favourites => (jsonDecode(_s('favourites', '[]')) as List).cast<String>().toSet();
+  Set<String> get favourites => (jsonDecode(_s('favourites', '[]')) as List).cast<String>().map(dialDigits).toSet();
   set favourites(Set<String> v) => _set('favourites', jsonEncode(v.toList()));
 
   /// Extensions learned from calls that the user hid from Contacts.
-  Set<String> get hiddenExts => (jsonDecode(_s('hiddenExts', '[]')) as List).cast<String>().toSet();
+  Set<String> get hiddenExts => (jsonDecode(_s('hiddenExts', '[]')) as List).cast<String>().map(dialDigits).toSet();
   set hiddenExts(Set<String> v) => _set('hiddenExts', jsonEncode(v.toList()));
 
   // Which account places a call
@@ -274,8 +339,9 @@ class AppSettings extends ChangeNotifier {
   set dialRules(List<DialRule> v) => _set('dialRules', jsonEncode(v.map((e) => e.toJson()).toList()));
 
   /// Missed calls after this count toward the Activity badge.
+  final _openedAt = DateTime.now().millisecondsSinceEpoch;
   DateTime get activitySeenAt =>
-      DateTime.fromMillisecondsSinceEpoch(_prefs.getInt('activitySeen') ?? DateTime.now().millisecondsSinceEpoch);
+      DateTime.fromMillisecondsSinceEpoch(_prefs.getInt('activitySeen') ?? _openedAt);
   set activitySeenAt(DateTime v) => _set('activitySeen', v.millisecondsSinceEpoch);
 
   bool get onboarded => _b('onboarded', false);

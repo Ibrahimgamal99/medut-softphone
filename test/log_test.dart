@@ -17,6 +17,7 @@ void main() {
 
     test('passwords, tokens and bearer keys go', () {
       expect(EngineLog.redact('password=hunter2;user=201'), 'password=***;user=201');
+      expect(EngineLog.redact('{"pass":"dummy","turn_pass":"dummy"}'), isNot(contains('dummy')));
       expect(EngineLog.redact('{"token": "abcdef"}'), '{"token": "***"}');
       expect(EngineLog.redact('Authorization: Bearer abcdefghijkl'), 'Authorization: Bearer ***');
       expect(EngineLog.redact('eyJhbGciOi.eyJzdWIiOi.sig-nature'), '<jwt>');

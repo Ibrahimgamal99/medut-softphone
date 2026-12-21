@@ -69,16 +69,41 @@ void main() {
     expect([back.pbx, back.code('dndOn')], ['freepbx', '*90']);
   });
 
+  test('unknown and pending queue membership never cause a repeat toggle', () async {
+    sip.setMyStatus(MyStatus.ready);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(sip.dialed, ['*45']);
+    expect(settings.queueIn, isEmpty);
+    expect(sip.queueState('a1'), QueueState.pending);
+    sip.setQueueConfirmed('a1', null);
+    sip.setMyStatus(MyStatus.available);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(sip.dialed, ['*45']);
+    expect(sip.queueState('a1'), QueueState.unknown);
+    final restarted = _FakeSip(store, await AppSettings.load());
+    expect(restarted.queueState('a1'), QueueState.unknown);
+  });
+
+  test('offline accounts do not dial a deferred toggle', () async {
+    sip.runtimes['a1']!.status = RegStatus.off;
+    sip.setMyStatus(MyStatus.ready);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(sip.dialed, isEmpty);
+    expect(sip.queueState('a1'), QueueState.unknown);
+  });
+
   test('Ready logs in to the queue, Available logs out, Do not disturb sets DND and logs out', () async {
     Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 50));
     sip.setMyStatus(MyStatus.ready);
     await settle();
     expect(sip.dialed, ['*45'], reason: 'from Available: only the queue');
+    sip.setQueueConfirmed('a1', true);
     sip.dialed.clear();
 
     sip.setMyStatus(MyStatus.available);
     await settle();
     expect(sip.dialed, ['*45'], reason: 'the toggle logs out again');
+    sip.setQueueConfirmed('a1', false);
     sip.dialed.clear();
 
     sip.setMyStatus(MyStatus.dnd);
@@ -89,11 +114,13 @@ void main() {
     sip.setMyStatus(MyStatus.ready);
     await settle();
     expect(sip.dialed, ['*79', '*45']);
+    sip.setQueueConfirmed('a1', true);
     sip.dialed.clear();
 
     sip.setMyStatus(MyStatus.dnd);
     await settle();
     expect(sip.dialed, ['*78', '*45']);
+    sip.setQueueConfirmed('a1', false);
     sip.dialed.clear();
 
     sip.setMyStatus(MyStatus.available);

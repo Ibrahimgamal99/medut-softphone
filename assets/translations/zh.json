@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 天",
     "other": "{} 天"
-  }
+  },
+  "cancelled": "已取消",
+  "recordingFailed": "录音保存失败",
+  "holdFailed": "保持通话失败",
+  "storageError": "安全存储不可用，请解锁后重试。",
+  "messageFailed": "消息发送失败",
+  "enterprise": "组织",
+  "confirmProvision": "连接可能未加密或未验证，请检查目标。",
+  "globalHotkeys": "全局快捷键",
+  "hotkeysBusy": "快捷键已占用",
+  "hangup": "挂断",
+  "queue_unknown": "队列 · 未知",
+  "queue_pending": "队列 · 等待确认",
+  "queue_failed": "队列请求失败",
+  "queue_joined": "队列 · 已加入",
+  "queue_left": "队列 · 已退出",
+  "logDetails": "包括日志、号码、服务器和消息内容"
 }

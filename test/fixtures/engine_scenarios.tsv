@@ -1,0 +1,29 @@
+# scenario	inputs	expected
+transfer	error,21000	active
+transfer	refused,21000	active
+transfer	pending,19999	waiting
+transfer	pending,21000	expired
+transfer	retryError,21000	active
+transfer	lateAccept,21000	active
+history	outgoing,cancelled,0,1	cancelled
+history	outgoing,ended,0,1	cancelled
+history	outgoing,failed,0,0	failed
+history	outgoing,ended,0,0	failed
+history	outgoing,cancelled,1,0	answered
+history	incoming,cancelled,0,0	missed
+history	incoming,ended,0,1	declined
+history	incoming,failed,1,0	answered
+account	A,B,A+B	A
+account	A,B,B	-
+account	-,B,A+B	B
+queue	registered,accepted	pending
+queue	registered,rejected	failed
+queue	offline,accepted	failed
+queue	registered,ended	unknown
+peer	Sara <sips:Sara@PBX.Example:5070;transport=tls>	Sara@pbx.example:5070
+peer	sip:2۰1@PBX2.Example?Subject=Hello	201@pbx2.example
+peer	٢٠١	201
+peer	۲۰۱	201
+peer	201	201
+peer	2۰1	201
+peer	SIP:Ali۱@PBX	Ali۱@pbx

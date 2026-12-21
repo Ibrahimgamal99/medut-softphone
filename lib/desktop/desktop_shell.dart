@@ -95,9 +95,17 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
     });
   }
 
+  Future<bool> configureHotkeys(bool enabled) async {
+    if (!Platform.isWindows) return false;
+    final ok = await _channel.invokeMethod<bool>('hotkeys', enabled) ?? false;
+    _settings.globalHotkeys = enabled && ok;
+    return ok;
+  }
+
   /// After SIP has started: the engine's hooks, the tray, notifications.
   Future<void> attach(SipService sip) async {
     _sip = sip;
+    if (Platform.isWindows && _settings.globalHotkeys) await configureHotkeys(true);
     final h = _engine.hooks;
     h.ringing = (on) => unawaited(_ringing(on));
     h.showCall = () {
@@ -118,7 +126,8 @@ class DesktopShell with WindowListener, TrayListener, WidgetsBindingObserver {
       if (mode.value == WindowMode.mini && _engine.calls.isEmpty) unawaited(mini(false));
     });
     h.missed = (count, latest, title) => unawaited(_notify(_missedId, title, latest, route: 'activity'));
-    h.message = (peer, who, body) => unawaited(_notify(_messageId, who, body, route: 'chat:$peer'));
+    h.message = (accountId, peer, who, body) =>
+        unawaited(_notify(_messageId, who, body, route: 'chat:$accountId:$peer'));
     // A dropped call: the notification opens the keypad with its number, to call back.
     // As on Android: the notice fills the keypad, its Call back calls.
     h.callLost = (who, number, title) => unawaited(_notify(_lostId, title, who,

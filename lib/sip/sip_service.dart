@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/accounts.dart';
+import '../core/bidi.dart';
 import '../core/db.dart';
 import '../core/people.dart';
 import '../core/settings.dart';
@@ -16,6 +17,8 @@ import 'dns_srv.dart';
 import 'native_bridge.dart';
 import 'probe.dart';
 import 'tones.dart';
+
+enum QueueState { unknown, pending, failed, joined, left }
 
 enum RegStatus { off, registering, registered, reconnecting, failed }
 
@@ -64,6 +67,7 @@ class ActiveCall {
     required this.phase,
     this.answeredAt,
     this.muted = false,
+    this.incoming = false,
   });
 
   final String id;
@@ -72,6 +76,7 @@ class ActiveCall {
   final Phase phase;
   final DateTime? answeredAt;
   final bool muted;
+  final bool incoming;
 
   String get title => name.isNotEmpty ? name : number;
 }
@@ -114,6 +119,8 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// The SDK's version, '' until the engine reports it.
   String sdkVersion = '';
   bool _started = false;
+  bool _disposed = false;
+  final _subscriptions = <StreamSubscription<dynamic>>[];
   Timer? _configDebounce;
   Timer? _presenceDebounce;
 
@@ -128,16 +135,16 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> start() async {
     if (_started) return;
     _started = true;
-    // "Available" used to mean in the queue; whoever is logged in is Ready now.
-    if (settings.status == MyStatus.available && settings.queueIn.isNotEmpty) settings.status = MyStatus.ready;
+    _subscriptions.add(_bridge.queueResults.listen(_queueResult));
     WidgetsBinding.instance.addObserver(this);
-    _bridge.states.listen(_onState);
-    _bridge.historyChanges.listen((_) => db.changed());
-    _bridge.notices.listen(_notices.add);
+    _subscriptions.add(_bridge.states.listen(_onState));
+    _subscriptions.add(_bridge.historyChanges.listen((_) => db.changed()));
+    _subscriptions.add(_bridge.notices.listen(_notices.add));
 
     await pushConfig();
     final state = await _bridge.ready();
     if (state != null) _onState(state);
+    if (_disposed) return;
     store.addListener(syncPresence);
     settings.addListener(_onSettings);
     db.addListener(syncPresence); // a new call can bring a new extension
@@ -176,7 +183,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
     'returnToCall', 'muted',
     // The call screen's microphone and speaker rows
     'microphone', 'speakerDevice',
-    'noAccount', 'accountsOff', 'twoCallsMax', 'callFailed', 'transferFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
+    'noAccount', 'accountsOff', 'twoCallsMax', 'callFailed', 'transferFailed', 'recordingFailed', 'holdFailed', 'callNoAnswer', 'callRejected', 'linkNotConnected',
     'reconnectingStay', 'callLost', 'callLostTitle', 'callBack',
     // Call waiting
     'callWaiting', 'endAndAnswer', 'holdAndAnswer',
@@ -186,8 +193,8 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// What the native engine needs from Settings, kept by it across restarts
   /// so a call that rings with no Flutter up follows the same rules.
   Future<Map<String, Object?>> nativeConfig() async {
-    final s = settings;
     return {
+      ...await engineSettings(settings),
       // Before the translations have loaded, tr() hands the key back:
       // native keeps its own English until the real text arrives.
       'labels': {
@@ -196,6 +203,11 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
       },
       'dark': isDark(),
       'rtl': isRtl(),
+    };
+  }
+
+  static Future<Map<String, Object?>> engineSettings(AppSettings s) async {
+    return {
       'codecs': s.codecs,
       'jitterMode': s.jitterMode,
       'aecMode': s.aecMode,
@@ -243,10 +255,18 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// translations load, and copying the ringtone out) could land last and put
   /// the call screen back in English. A dropped send waits for the newer one.
   Future<void> pushConfig() {
+    if (settings.serversUnavailable) return Future.value();
     final seq = ++_configSeq;
     return _configSent = () async {
       final config = await nativeConfig();
-      if (seq == _configSeq) return _bridge.setConfig(config);
+      if (seq == _configSeq) {
+        try {
+          await _bridge.setConfig(config);
+        } catch (_) {
+          _notices.add(tr('storageError'));
+        }
+        return;
+      }
       await _configSent;
     }();
   }
@@ -320,6 +340,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
                   ? null
                   : DateTime.fromMillisecondsSinceEpoch((c['answeredAt'] as num).toInt()),
               muted: c['muted'] == true,
+              incoming: c['incoming'] == true || c['phase'] == 'incoming',
             ),
       ]);
     final f = st['focused'] as String?;
@@ -332,6 +353,13 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
       });
     sdkVersion = st['version'] as String? ?? sdkVersion;
     online = st['online'] as bool? ?? true;
+    for (final id in _queues.keys.toList()) {
+      if (!online || runtimes[id]?.status != RegStatus.registered) {
+        _queues[id] = QueueState.unknown;
+        settings.queueIn.remove(id);
+        _queueTimers.remove(id)?.cancel();
+      }
+    }
     final connSeq = (st['connSeq'] as num?)?.toInt() ?? 0;
     final sipSeq = (st['sipSeq'] as num?)?.toInt() ?? 0;
     if (connSeq != _connSeq || sipSeq != _sipSeq) unawaited(_refreshLogs());
@@ -339,13 +367,29 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Fetches the log lines native has added since the last fetch.
-  Future<void> _refreshLogs() async {
+  Future<void>? _logTask;
+  bool _logAgain = false;
+
+  Future<void> _refreshLogs() {
+    _logAgain = true;
+    return _logTask ??= _drainLogs().whenComplete(() => _logTask = null);
+  }
+
+  Future<void> _drainLogs() async {
+    while (_logAgain && !_disposed) {
+      _logAgain = false;
+      await _readLogs();
+    }
+  }
+
+  Future<void> _readLogs() async {
     for (final (kind, list) in [('conn', connLog), ('sip', sipLog)]) {
       final since = kind == 'conn' ? _connSeq : _sipSeq;
       final r = await _bridge.getLog(kind, since);
       if (r == null) continue;
       if (r['reset'] == true) list.clear();
       list.addAll((r['lines'] as List? ?? const []).cast<String>());
+      if (list.length > 1000) list.removeRange(0, list.length - 1000);
       final seq = (r['seq'] as num?)?.toInt() ?? since;
       if (kind == 'conn') {
         _connSeq = seq;
@@ -353,7 +397,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
         _sipSeq = seq;
       }
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   // ── Accounts ──────────────────────────────────────────────────────────────
@@ -362,13 +406,16 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, SipAccountConfig> _probes = {};
 
   /// Hands native the saved accounts again (after an edit was cancelled).
-  Future<void> applyAccounts() => store.sync();
+  Future<void> applyAccounts() async {
+    if (!await store.sync()) _notices.add(tr('storageError'));
+  }
 
   /// Registers [c] without saving it, to see whether it works: sign-in tries
   /// TLS, TCP and UDP this way. A registration that succeeds keeps running,
   /// so saving the same config afterwards adopts it rather than registering
   /// twice. Anything else is torn down.
   Future<RegProbe> tryRegister(SipAccountConfig c, {Duration timeout = const Duration(seconds: 8)}) async {
+    if (!c.validConnection) return const RegProbe(RegStatus.failed);
     _probes[c.id] = c;
     final r = await _bridge.tryRegister(AccountStore.withSecrets(c), timeout.inMilliseconds);
     if (r == null) {
@@ -414,6 +461,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _syncSubscriptions() async {
     final recent = (await db.calls(limit: 300)).map((c) => c.number);
+    if (_disposed) return;
     final targets = presenceTargets(
       favourites: settings.favourites,
       watched: settings.watched.map((w) => w.ext),
@@ -437,31 +485,85 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// disturb. Native dials the codes as ordinary calls, one after the other,
   /// so the PBX's announcement is heard; a queue code is only dialed to
   /// change state (FreePBX's *45 is a toggle).
+  final _queues = <String, QueueState>{};
+  final _queueTimers = <String, Timer>{};
+  final queueRequested = <String, bool>{};
+
+  QueueState queueState(String id) => _queues[id] ?? QueueState.unknown;
+
+  void setQueueConfirmed(String accountId, bool? inQueue) {
+    if (_disposed) return;
+    _queueTimers.remove(accountId)?.cancel();
+    if (inQueue == true) {
+      settings.queueIn.add(accountId);
+    } else {
+      settings.queueIn.remove(accountId);
+    }
+    _queues[accountId] = switch (inQueue) {
+      true => QueueState.joined,
+      false => QueueState.left,
+      null => QueueState.unknown,
+    };
+    notifyListeners();
+  }
+
+  void _queueResult(Map<String, dynamic> event) {
+    final id = event['accountId'] as String?;
+    if (id == null || queueState(id) != QueueState.pending) return;
+    final expected = queueRequested[id] == true ? 'queueLogin' : 'queueLogout';
+    if (event['key'] != expected || event['status'] == 'pending') return;
+    _queueTimers.remove(id)?.cancel();
+    _queues[id] = event['status'] == 'failed' ? QueueState.failed : QueueState.unknown;
+    notifyListeners();
+  }
+
   void setMyStatus(MyStatus next) {
     final prev = settings.status;
     if (prev == next) return;
     settings.status = next;
     settings.statusSince = DateTime.now();
     final codes = <(String, String, String)>[];
-    for (final rt in runtimes.values) {
-      if (rt.status != RegStatus.registered || !store.accounts.any((a) => a.id == rt.cfg.id)) continue;
-      final c = rt.cfg;
-      final inQueue = settings.queueIn.contains(c.id);
-      final fromDnd = prev == MyStatus.dnd;
-      final keys = switch (next) {
-        MyStatus.available => [if (fromDnd) 'dndOff', if (inQueue) 'queueLogout'],
-        MyStatus.ready => [if (fromDnd) 'dndOff', if (!inQueue) 'queueLogin'],
-        MyStatus.dnd => ['dndOn', if (inQueue) 'queueLogout'],
-      };
-      for (final k in keys) {
-        final code = c.code(k);
-        if (code.isEmpty) continue;
-        codes.add((c.id, k, code));
-        if (k == 'queueLogin') settings.setQueueIn(c.id, true);
-        if (k == 'queueLogout') settings.setQueueIn(c.id, false);
+    final writes = <Future<bool>>[];
+    for (final c in store.accounts.where((a) => a.enabled)) {
+      final desired = next == MyStatus.ready;
+      final state = queueState(c.id);
+      if (state != QueueState.pending) queueRequested[c.id] = desired;
+      if (!online || runtimes[c.id]?.status != RegStatus.registered) {
+        setQueueConfirmed(c.id, null);
+        continue;
+      }
+      final dnd = next == MyStatus.dnd ? 'dndOn' : prev == MyStatus.dnd ? 'dndOff' : '';
+      if (dnd.isNotEmpty && c.code(dnd).isNotEmpty) codes.add((c.id, dnd, c.code(dnd)));
+      final key = desired ? 'queueLogin' : 'queueLogout';
+      final code = c.code(key);
+      if (code.isEmpty || state == QueueState.pending) continue;
+      if (state == (desired ? QueueState.joined : QueueState.left)) continue;
+      if (state == QueueState.unknown || state == QueueState.failed) {
+        final toggle = c.code('queueLogin') == c.code('queueLogout');
+        if (toggle && (!desired || settings.queueAttempts.contains(c.id))) continue;
+        if (!desired && !settings.queueAttempts.contains(c.id)) continue;
+      }
+      writes.add(settings.rememberQueueAttempt(c.id));
+      settings.queueIn.remove(c.id);
+      _queues[c.id] = QueueState.pending;
+      _queueTimers[c.id] = Timer(const Duration(minutes: 2), () => setQueueConfirmed(c.id, null));
+      codes.add((c.id, key, code));
+    }
+    notifyListeners();
+    unawaited(_dispatchStatus(codes, writes));
+  }
+
+  Future<void> _dispatchStatus(List<(String, String, String)> codes, List<Future<bool>> writes) async {
+    try {
+      final saved = await Future.wait(writes);
+      if (saved.contains(false)) throw StateError('Queue state unavailable');
+      await pushConfig();
+      if (!_disposed) await dialCodes(codes);
+    } catch (_) {
+      for (final (id, key, _) in codes) {
+        _queueResult({'accountId': id, 'key': key, 'status': 'failed'});
       }
     }
-    unawaited(pushConfig().then((_) => dialCodes(codes)));
   }
 
   /// Hands the feature codes to native, which dials them once no call is up.
@@ -473,7 +575,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// Places a call; native puts an active call on hold first ("Add call")
   /// and shows the call screen.
   void dial(String input, {String? accountId, String? name}) =>
-      unawaited(_bridge.dial(input, accountId: accountId, name: name));
+      unawaited(_bridge.dial(dialDigits(input), accountId: accountId, name: name));
 
   /// Opens the native call screen for the call that is up.
   void openCallScreen() => unawaited(_bridge.openCallScreen());
@@ -481,9 +583,15 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// The focused call's mute or hang-up, from the floating call card.
   void callAction(String name) => unawaited(_bridge.callAction(name, {if (focused != null) 'callId': focused!.id}));
 
-  Future<void> sendMessage(String peer, String body, {String? accountId}) async {
-    final error = await _bridge.sendMessage(peer, body, accountId: accountId);
-    if (error != null) _notices.add(error);
+  Future<bool> sendMessage(String peer, String body, {String? accountId}) async {
+    try {
+      final error = await _bridge.sendMessage(peer, body, accountId: accountId);
+      if (error == null) return true;
+      _notices.add(error);
+    } catch (_) {
+      _notices.add(tr('messageFailed'));
+    }
+    return false;
   }
 
   /// The user looked at Activity: the missed-call notification goes away.
@@ -617,7 +725,7 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
   /// is; anything else is a number or extension on that account's domain.
   /// The native engine dials the same way (PhoneEngine.uriFor).
   static String uriFor(SipAccountConfig cfg, String input) {
-    var s = input.trim().replaceFirst(RegExp(r'^sips?:'), '');
+    var s = dialDigits(input.trim().replaceFirst(RegExp(r'^sips?:', caseSensitive: false), ''));
     if (s.contains('@')) return s;
     s = s.replaceAll(RegExp(r'[\s\-().]'), '');
     if (s.startsWith('+') && cfg.plusReplace.isNotEmpty) s = cfg.plusReplace + s.substring(1);
@@ -644,6 +752,18 @@ class SipService extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _disposed = true;
+    for (final timer in _queueTimers.values) {
+      timer.cancel();
+    }
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    if (_started) {
+      store.removeListener(syncPresence);
+      settings.removeListener(_onSettings);
+      db.removeListener(syncPresence);
+    }
     _configDebounce?.cancel();
     _presenceDebounce?.cancel();
     WidgetsBinding.instance.removeObserver(this);

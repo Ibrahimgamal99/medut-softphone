@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:win32_registry/win32_registry.dart';
 
-import '../core/bidi.dart' show latinDigits;
+import '../core/bidi.dart' show decodeAddressPart, dialDigits, latinDigits;
 
 /// What the command line asks for: a number to call (from a tel:, sip:,
 /// sips: or callto: link, or a bare number), answer / hang up, and whether
@@ -39,12 +39,19 @@ class LaunchRequest {
     var s = link.trim();
     final scheme = RegExp(r'^(tel|sips?|callto):(//)?', caseSensitive: false).firstMatch(s);
     if (scheme != null) {
-      s = latinDigits(Uri.decodeComponent(s.substring(scheme.end)));
+      try {
+        s = dialDigits(decodeAddressPart(s.substring(scheme.end)));
+      } on ArgumentError {
+        return null;
+      } on FormatException {
+        return null;
+      }
+      if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(s)) return null;
       final sip = scheme.group(1)!.toLowerCase().startsWith('sip');
       // Parameters and headers are the link's, not the number's; so are a
       // tel: link's pauses (",").
       s = s.split(RegExp(sip ? '[;?]' : '[;?,]')).first;
-      if (!sip) s = s.replaceAll(RegExp(r'[\s\-().]'), '');
+      if (!sip && !s.contains('@')) s = s.replaceAll(RegExp(r'[\s\-().]'), '');
       return s.isEmpty ? null : s;
     }
     final bare = latinDigits(s).replaceAll(RegExp(r'[\s\-().]'), '');

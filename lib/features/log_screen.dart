@@ -5,11 +5,13 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../core/accounts.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../desktop/desktop_files.dart';
+import '../desktop/engine_log.dart';
 import '../sip/native_bridge.dart';
 import '../sip/sip_service.dart';
 import '../ui/widgets.dart';
@@ -109,10 +111,58 @@ class _LogScreenState extends ConsumerState<LogScreen> {
   }
 
   Future<void> _share(SipService sip) async {
-    final full = await NativeBridge.instance.fullLog();
-    final body = (full == null || full.trim().isEmpty) ? [...sip.connLog, '', ...sip.sipLog].join('\n') : full;
-    final text = '${logHeader(sip, app: const String.fromEnvironment('MEDUT_VERSION', defaultValue: ''), os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}', at: DateTime.now())}\n$body';
-    await shareTextFile('medut-${DateTime.now().millisecondsSinceEpoch}.log', text);
+    var version = const String.fromEnvironment('MEDUT_VERSION', defaultValue: 'dev');
+    try {
+      version = (await PackageInfo.fromPlatform()).version;
+    } catch (_) {}
+    final os = Platform.operatingSystem;
+    final at = DateTime.now();
+    final summary = StringBuffer(logHeaderFor([], app: version, sdk: sip.sdkVersion, os: os,
+        online: sip.online, at: at));
+    for (final rt in sip.runtimes.values) {
+      summary.writeln('${rt.cfg.transport.toUpperCase()} · ${rt.status.name} · SIP ${rt.sipCode}');
+    }
+    try {
+      final recent = await sip.db.calls(limit: 100);
+      final loss = recent.map((c) => c.lossPct).whereType<double>().where((v) => v.isFinite && v >= 0).toList();
+      if (loss.isNotEmpty) {
+        final average = loss.reduce((a, b) => a + b) / loss.length;
+        summary.writeln('Packet loss · ${average.toStringAsFixed(2)}% (${loss.length} calls)');
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    String? details;
+    var include = false;
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
+        final preview = include ? details! : summary.toString();
+        return AlertDialog(
+          title: Text('diagnostics'.tr()),
+          content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('logDetails'.tr()),
+              value: include,
+              onChanged: (on) async {
+                if (on == true && details == null) {
+                  final full = await NativeBridge.instance.fullLog();
+                  final body = full == null || full.trim().isEmpty ? [...sip.connLog, '', ...sip.sipLog].join('\n') : full;
+                  details = EngineLog.redact('${logHeader(sip, app: version, os: os, at: at)}\n$body');
+                }
+                if (ctx.mounted) update(() => include = on == true);
+              },
+            ),
+            Flexible(child: SingleChildScrollView(child: SelectableText(preview, textDirection: TextDirection.ltr))),
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr())),
+            FilledButton(onPressed: () => Navigator.pop(ctx, preview), child: Text('share'.tr())),
+          ],
+        );
+      }),
+    );
+    if (text != null && mounted) await shareTextFile('medut-${at.millisecondsSinceEpoch}.log', text);
   }
 
   Future<void> _clear(SipService sip) async {

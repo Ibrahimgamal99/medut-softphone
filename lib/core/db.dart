@@ -4,11 +4,15 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../desktop/platform.dart';
+import 'bidi.dart';
+import 'peer.dart';
+
+part 'history_query.dart';
 
 enum CallDirection { incoming, outgoing }
 
-/// answered, missed (rang out unanswered), declined (by us), failed (could not be placed).
-enum CallResult { answered, missed, declined, failed }
+/// A cancelled outgoing call ended before the other party answered.
+enum CallResult { answered, missed, declined, failed, cancelled }
 
 /// One call, everything known about it. Stored on the phone only.
 class CallRecord {
@@ -85,6 +89,13 @@ class CallRecord {
 
   bool get hasQos => mos != null || rttMs != null || jitterMs != null || lossPct != null;
   String get title => name.isNotEmpty ? name : number;
+
+  /// Older call records may only have a number. Where available use the
+  /// full remote address for a message, even if caller ID is just "201".
+  String get messagePeer {
+    final remote = canonicalPeer(remoteUri);
+    return remote.contains('@') ? remote : canonicalPeer(number);
+  }
 
   /// Ringing time before answer (or before giving up).
   int get ringSec => ((answeredAt ?? endedAt)?.difference(startedAt).inSeconds ?? 0).clamp(0, 1 << 30);
@@ -198,7 +209,7 @@ class ChatMessage {
 
   Map<String, Object?> toRow() => {
         'account_id': accountId,
-        'peer': peer,
+        'peer': canonicalPeer(peer),
         'body': body,
         'outgoing': outgoing ? 1 : 0,
         'at': at.millisecondsSinceEpoch,
@@ -232,12 +243,11 @@ class LocalDb extends ChangeNotifier {
   LocalDb._(this._db);
   final Database _db;
 
-  static Future<LocalDb> open() async {
+  static Future<LocalDb> open({String? path, DatabaseFactory? factory}) async {
     // On desktop sqflite's own folder is relative to the working directory:
     // keep the file with the app's other data instead.
-    final dir = isDesktop ? (await getApplicationSupportDirectory()).path : await getDatabasesPath();
-    final db = await openDatabase(
-      p.join(dir, 'medut.db'),
+    path ??= p.join(isDesktop ? (await getApplicationSupportDirectory()).path : await getDatabasesPath(), 'medut.db');
+    final db = await (factory ?? databaseFactory).openDatabase(path, options: OpenDatabaseOptions(
       version: 5,
       onUpgrade: (db, from, to) async {
         if (from < 2) {
@@ -266,9 +276,21 @@ class LocalDb extends ChangeNotifier {
         await db.execute('CREATE INDEX calls_at ON calls(started_at DESC)');
         await db.execute('CREATE INDEX msg_peer ON messages(peer, at)');
       },
-    );
+      // Also installed on files first created by a mobile engine. These
+      // indexes need no schema version change in any of the three writers.
+      onOpen: (db) async {
+        await db.execute('CREATE INDEX IF NOT EXISTS calls_page ON calls(started_at, id)');
+        await db.execute('CREATE INDEX IF NOT EXISTS messages_page ON messages(at, id)');
+        await db.execute('CREATE INDEX IF NOT EXISTS msg_thread ON messages(account_id, peer, at, id)');
+      },
+    ));
     return LocalDb._(db);
   }
+
+  Future<void> close() => _db.close();
+
+  Future<HistoryPage> historyPage(HistoryQuery query, {HistoryCursor? after, int limit = 300}) =>
+      query._page(_db, after, limit);
 
   /// Calls saved before v5 kept the wrong quality figures; this puts them right:
   /// - `mos` held what the other side heard and `mos_rx` what you heard: swapped
@@ -304,7 +326,8 @@ class LocalDb extends ChangeNotifier {
   /// [from] or [to], only those started from [from] and before [to].
   Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async {
     final (where, args) = _between('started_at', from, to);
-    return (await _db.query('calls', where: where, whereArgs: args, orderBy: 'started_at ${oldestFirst ? 'ASC' : 'DESC'}', limit: limit))
+    final order = oldestFirst ? 'ASC' : 'DESC';
+    return (await _db.query('calls', where: where, whereArgs: args, orderBy: 'started_at $order, id $order', limit: limit))
         .map(CallRecord.fromRow)
         .toList();
   }
@@ -345,7 +368,12 @@ class LocalDb extends ChangeNotifier {
 
   Future<void> deleteCalls(List<int> ids) async {
     if (ids.isEmpty) return;
-    await _db.delete('calls', where: 'id IN (${List.filled(ids.length, '?').join(',')})', whereArgs: ids);
+    final batch = _db.batch();
+    for (var start = 0; start < ids.length; start += 500) {
+      final chunk = ids.skip(start).take(500).toList();
+      batch.delete('calls', where: 'id IN (${List.filled(chunk.length, '?').join(',')})', whereArgs: chunk);
+    }
+    await batch.commit(noResult: true);
     notifyListeners();
   }
 
@@ -364,29 +392,45 @@ class LocalDb extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<List<ChatMessage>> thread(String peer) async =>
-      (await _db.query('messages', where: 'peer = ?', whereArgs: [peer], orderBy: 'at ASC'))
+  String _threadWhere(String id) => id.isEmpty
+      ? '(account_id IS NULL OR account_id = ?) AND peer = ?'
+      : 'account_id = ? AND peer = ?';
+
+  Future<List<ChatMessage>> thread(String accountId, String peer) async =>
+      (await _db.query('messages', where: _threadWhere(accountId), whereArgs: [accountId, peer], orderBy: 'at ASC, id ASC'))
           .map(ChatMessage.fromRow)
           .toList();
+
+  /// Old notification payloads have no line. An ambiguous one must lead to
+  /// an explicit choice, never to marking the default line's messages read.
+  Future<String?> legacyChatAccount(String peer) async {
+    final rows = await _db.rawQuery("SELECT DISTINCT IFNULL(account_id, '') AS line FROM messages WHERE peer = ? LIMIT 2", [peer]);
+    return rows.length == 1 ? rows.single['line'] as String : null;
+  }
 
   /// Recent messages from every conversation, newest first.
   /// Messages, read the way [calls] are.
   Future<List<ChatMessage>> messages({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async {
     final (where, args) = _between('at', from, to);
-    return (await _db.query('messages', where: where, whereArgs: args, orderBy: 'at ${oldestFirst ? 'ASC' : 'DESC'}', limit: limit))
+    final order = oldestFirst ? 'ASC' : 'DESC';
+    return (await _db.query('messages', where: where, whereArgs: args, orderBy: 'at $order, id $order', limit: limit))
         .map(ChatMessage.fromRow)
         .toList();
   }
 
   /// The last message of each conversation, newest first.
   Future<List<ChatMessage>> conversations() async => (await _db.rawQuery('''
-      SELECT m.* FROM messages m
-      JOIN (SELECT peer, MAX(at) at FROM messages GROUP BY peer) l ON l.peer = m.peer AND l.at = m.at
-      ORDER BY m.at DESC''')).map(ChatMessage.fromRow).toList();
+      SELECT m.* FROM messages m WHERE m.id = (
+        SELECT n.id FROM messages n WHERE n.account_id IS m.account_id AND n.peer = m.peer
+        ORDER BY n.at DESC, n.id DESC LIMIT 1
+      ) ORDER BY m.at DESC, m.id DESC''')).map(ChatMessage.fromRow).toList();
 
-  Future<void> markRead(String peer) async {
-    await _db.update('messages', {'read': 1}, where: 'peer = ? AND read = 0', whereArgs: [peer]);
-    notifyListeners();
+  Future<void> markRead(String accountId, String peer, {int? throughId}) async {
+    final updated = await _db.update('messages', {'read': 1},
+        where: "${_threadWhere(accountId)} AND read = 0 AND outgoing = 0"
+            "${throughId == null ? '' : ' AND id <= ?'}",
+        whereArgs: [accountId, peer, ?throughId]);
+    if (updated > 0) notifyListeners();
   }
 
   Future<int> unreadCount() async {

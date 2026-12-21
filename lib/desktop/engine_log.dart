@@ -128,11 +128,11 @@ class EngineLog {
     // A quoted value to its closing quote, commas and spaces too; a bare one
     // to a space, ; or >. pn-prid is the phone's push token, in every REGISTER.
     (
-      RegExp(r'''(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*"''', caseSensitive: false),
+      RegExp(r'''(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*"''', caseSensitive: false),
       (m) => '${m[1]}${m[2]}"***"',
     ),
     (
-      RegExp(r'''(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)''', caseSensitive: false),
+      RegExp(r'''(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)''', caseSensitive: false),
       (m) => '${m[1]}${m[2]}***',
     ),
     (RegExp(r'(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]{8,}', caseSensitive: false), (m) => '${m[1]} ***'),

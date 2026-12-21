@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:easy_localization/easy_localization.dart';
+import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/db.dart';
+import '../core/peer.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../desktop/call_view.dart';
@@ -17,6 +18,7 @@ import 'call_card.dart';
 import 'chat.dart';
 import 'dialer.dart';
 import 'contacts_screen.dart';
+import 'line_selector.dart';
 import 'settings_screen.dart';
 
 /// Bottom tabs (Keypad · Calls · Contacts · Settings, the same on a phone
@@ -94,19 +96,53 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// these flows (Transfer and Add call stay on the call screen).
   void _openRoute(String route) {
     if (!mounted) return;
-    final sip = ref.read(sipProvider);
     switch (route) {
       case final r when r.startsWith('chat:'):
-        final peer = r.substring(5);
-        final name = sip.nameFor(peer);
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: peer, title: name.isNotEmpty ? name : peer)));
+        unawaited(_openChat(r));
       case 'activity':
         _selectTab(_Tab.calls);
       case final r when r.startsWith('dial:'):
-        // A number tapped in another app, for the user to check and call.
-        dialFill.value = r.substring(5);
+        final target = r.substring(5);
+        if (target.isEmpty) return;
+        // A SIP user or host can contain digits. The keypad intentionally
+        // strips letters and would change the destination.
+        if (requiresSipConfirmation(target)) {
+          unawaited(_confirmSipCall(target));
+          return;
+        }
+        dialFill.value = target;
         Navigator.of(context).popUntil((r) => r.isFirst);
         if (!_twoColumns) _selectTab(_Tab.keypad); // in two columns the keypad is on screen
+    }
+  }
+
+  Future<void> _openChat(String route) async {
+    final scoped = parseChatRoute(route);
+    final peer = scoped.peer;
+    if (peer.isEmpty) return;
+    final id = scoped.accountId ?? await ref.read(dbProvider).legacyChatAccount(peer);
+    if (isDesktop && DesktopShell.instance.mode.value == WindowMode.mini) await DesktopShell.instance.mini(false);
+    if (!mounted) return;
+    if (isDesktop) DesktopShell.instance.callOpen.value = false;
+    final name = ref.read(sipProvider).nameFor(peer);
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+        ChatScreen(peer: peer, title: name, accountId: id, requireLine: id == null)));
+  }
+
+  Future<void> _confirmSipCall(String target) async {
+    if (isDesktop && DesktopShell.instance.mode.value == WindowMode.mini) await DesktopShell.instance.mini(false);
+    if (!mounted) return;
+    final overlay = isDesktop ? DesktopShell.instance.callOpen : null;
+    final restoreCall = overlay?.value == true;
+    // DesktopFrame paints a live call above the navigator. Uncover the
+    // dialog without dismissing or interrupting the existing call.
+    overlay?.value = false;
+    try {
+      final id = await showDialog<String>(context: context, builder: (_) => SipCallDialog(target: target));
+      if (!mounted || id == null || !lineReady(ref.read(sipProvider), id)) return;
+      await placeCall(context, ref, target, accountId: id);
+    } finally {
+      if (mounted && restoreCall && ref.read(sipProvider).hasCall) overlay?.value = true;
     }
   }
 
@@ -196,6 +232,47 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ]),
       ),
       bottomNavigationBar: _BottomNav(tabs: _Tab.values, current: _tab, onTap: _selectTab, tokens: t),
+    );
+  }
+}
+
+bool requiresSipConfirmation(String target) => RegExp(r'[^0-9۰-۹٠-٩+*#() .-]').hasMatch(target);
+
+class SipCallDialog extends ConsumerStatefulWidget {
+  const SipCallDialog({super.key, required this.target});
+  final String target;
+
+  @override
+  ConsumerState<SipCallDialog> createState() => _SipCallDialogState();
+}
+
+class _SipCallDialogState extends ConsumerState<SipCallDialog> {
+  late String? _accountId = suggestedLine(ref.read(sipProvider), widget.target);
+
+  @override
+  Widget build(BuildContext context) {
+    final sip = ref.watch(sipProvider);
+    ref.watch(accountsProvider);
+    return AlertDialog(
+      scrollable: true,
+      title: Text('call'.tr()),
+      content: SizedBox(
+        width: 360,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SelectableText(widget.target, textDirection: TextDirection.ltr),
+          const SizedBox(height: 16),
+          Text('callFrom'.tr(), style: Theme.of(context).textTheme.labelLarge),
+          LineSelector(sip: sip, accountId: _accountId, onChanged: (id) => setState(() => _accountId = id)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text('cancel'.tr())),
+        FilledButton.icon(
+          icon: const Icon(Icons.call),
+          label: Text('call'.tr()),
+          onPressed: lineReady(sip, _accountId) ? () => Navigator.pop(context, _accountId) : null,
+        ),
+      ],
     );
   }
 }

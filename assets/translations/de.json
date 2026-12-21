@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 Tag",
     "other": "{} Tage"
-  }
+  },
+  "cancelled": "Abgebrochen",
+  "recordingFailed": "Aufnahme nicht gespeichert",
+  "holdFailed": "Halten fehlgeschlagen",
+  "storageError": "Sicherer Speicher gesperrt. Gerät entsperren und erneut versuchen.",
+  "messageFailed": "Nachricht nicht gesendet",
+  "enterprise": "Organisation",
+  "confirmProvision": "Die Verbindung könnte unverschlüsselt oder ungeprüft sein. Ziel prüfen.",
+  "globalHotkeys": "Globale Tastenkürzel",
+  "hotkeysBusy": "Tastenkürzel belegt",
+  "hangup": "Auflegen",
+  "queue_unknown": "Warteschlange · unbekannt",
+  "queue_pending": "Warteschlange · ausstehend",
+  "queue_failed": "Anfrage fehlgeschlagen",
+  "queue_joined": "Warteschlange · angemeldet",
+  "queue_left": "Warteschlange · abgemeldet",
+  "logDetails": "Logs, Nummern, Server und Nachrichten einschließen"
 }

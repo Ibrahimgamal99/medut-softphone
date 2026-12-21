@@ -97,7 +97,7 @@ void main() {
     await pump(tester, const Size(360, 640));
     expect(tester.takeException(), isNull);
     expect(find.text('callFrom'), findsOneWidget);
-    expect(find.text('Office PBX · 201'), findsOneWidget);
+    expect(find.text('Office PBX · 201@pbx.example.com'), findsOneWidget);
     expect(find.text('9'), findsOneWidget); // the keys are all there
   });
 

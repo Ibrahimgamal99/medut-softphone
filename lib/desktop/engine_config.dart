@@ -1,12 +1,15 @@
 import 'package:medut/medut.dart' show IceServer;
 
+import '../core/bidi.dart';
+
 /// "Numbers matching [pattern] go out through [accountId]": X is any digit, else a prefix.
 class DialRule {
   const DialRule(this.pattern, this.accountId);
   final String pattern, accountId;
 
   bool matches(String number) {
-    final n = number.replaceAll(RegExp(r'[\s\-()]'), '');
+    final pattern = latinDigits(this.pattern);
+    final n = latinDigits(number).replaceAll(RegExp(r'[\s\-()]'), '');
     if (!pattern.contains('X')) return n.startsWith(pattern);
     if (n.length != pattern.length) return false;
     for (var i = 0; i < n.length; i++) {
@@ -63,7 +66,7 @@ class EngineConfig {
   int get regExpires => _i('regExpires', 300);
   int get keepaliveSec => _i('keepaliveSec', 30);
   bool get debugLogging => _b('debugLogging', false);
-  bool get traceSip => _b('traceSip', true);
+  bool get traceSip => _b('traceSip', false);
 
   List<IceServer> get iceServers => [
         for (final o in (_j['iceServers'] as List? ?? const []).whereType<Map>())
@@ -139,7 +142,10 @@ class EngineConfig {
     }
 
     final m = now.hour * 60 + now.minute;
-    final inHours = m >= mins(officeStart) && m < mins(officeEnd);
-    return officeDays.contains(now.weekday) && inHours ? status : 'dnd';
+    final start = mins(officeStart), end = mins(officeEnd);
+    final weekday = now.weekday;
+    final day = start > end && m < end ? (weekday + 5) % 7 + 1 : weekday;
+    final inHours = start > end ? m >= start || m < end : m >= start && m < end;
+    return officeDays.contains(day) && inHours ? status : 'dnd';
   }
 }

@@ -33,6 +33,11 @@ import UserNotifications
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let content = response.notification.request.content
+    if let route = content.userInfo["route"] as? String, route.hasPrefix("chat:") {
+      DispatchQueue.main.async { MedutBridge.shared.toDart("openRoute", ["route": route]) }
+      completionHandler()
+      return
+    }
     guard content.categoryIdentifier == PhoneEngine.lostCategory, let number = content.userInfo["dial"] as? String else {
       super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
       return

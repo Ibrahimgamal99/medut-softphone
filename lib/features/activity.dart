@@ -18,6 +18,7 @@ import 'contacts_screen.dart' show saveToContacts, saveToContactsLabel;
 import '../core/bidi.dart';
 import '../core/contacts.dart';
 import '../core/db.dart';
+import '../core/local_date.dart';
 import '../core/people.dart';
 import '../core/providers.dart';
 import '../core/settings.dart';
@@ -31,21 +32,24 @@ import '../ui/widgets.dart';
 import 'chat.dart';
 import 'dialer.dart';
 import 'history_filter.dart';
+import 'line_selector.dart';
+import 'persian_range_picker.dart';
 import 'status.dart';
-
-enum _Filter { all, missed, recorded, messages }
 
 /// One person on one day: their calls and messages, newest first.
 class PersonDay {
   PersonDay(this.key, this.day);
 
-  /// The day and the number, written however the number was.
+  /// The day, line and complete destination. An address-book suffix match
+  /// is insufficient to identify a conversation.
   final String key;
   final DateTime day;
   final calls = <CallRecord>[];
   final messages = <ChatMessage>[];
 
   String get number => calls.isNotEmpty ? calls.first.number : messages.first.peer;
+  String get accountId => calls.isNotEmpty ? calls.first.accountId : messages.first.accountId;
+  String get peer => messages.isNotEmpty ? messages.first.peer : calls.first.messagePeer;
   int get count => calls.length + messages.length;
 
   DateTime get latest {
@@ -64,23 +68,25 @@ class PersonDay {
 /// recent row first. Both lists come newest first, as the database gives them.
 List<PersonDay> groupByPerson(List<CallRecord> calls, List<ChatMessage> messages) {
   final groups = <String, PersonDay>{};
-  PersonDay at(DateTime t, String number) {
+  PersonDay at(DateTime t, String accountId, String peer) {
     final day = DateTime(t.year, t.month, t.day);
-    final key = '${day.millisecondsSinceEpoch}|${numberKey(number)}';
+    // New records are canonical at write time. Keep legacy message ids
+    // verbatim so selecting an old row still opens that exact conversation.
+    final key = '${day.millisecondsSinceEpoch}|${accountId.length}:$accountId|$peer';
     return groups.putIfAbsent(key, () => PersonDay(key, day));
   }
 
   for (final c in calls) {
-    at(c.startedAt, c.number).calls.add(c);
+    at(c.startedAt, c.accountId, c.messagePeer).calls.add(c);
   }
   for (final m in messages) {
-    at(m.at, m.peer).messages.add(m);
+    at(m.at, m.accountId, m.peer).messages.add(m);
   }
   for (final g in groups.values) {
-    g.calls.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    g.messages.sort((a, b) => b.at.compareTo(a.at));
+    g.calls.sort((a, b) => a.startedAt == b.startedAt ? (b.id ?? 0).compareTo(a.id ?? 0) : b.startedAt.compareTo(a.startedAt));
+    g.messages.sort((a, b) => a.at == b.at ? (b.id ?? 0).compareTo(a.id ?? 0) : b.at.compareTo(a.at));
   }
-  return groups.values.toList()..sort((a, b) => b.latest.compareTo(a.latest));
+  return groups.values.toList()..sort((a, b) => a.latest == b.latest ? a.key.compareTo(b.key) : b.latest.compareTo(a.latest));
 }
 
 /// Pocket · Calls: one row per person per day with their calls and messages
@@ -93,14 +99,18 @@ class ActivityScreen extends ConsumerStatefulWidget {
 }
 
 class _ActivityScreenState extends ConsumerState<ActivityScreen> {
-  _Filter _filter = _Filter.all;
+  HistoryScope _filter = HistoryScope.all;
 
   /// Direction, days and order, behind the filter button.
   HistoryFilter _more = const HistoryFilter();
 
-  /// How many calls are read: a page more each time the list nears its end.
   static const _page = 300;
-  int _limit = _page;
+  late final _db = ref.read(dbProvider);
+  late final _contacts = ref.read(contactsProvider);
+  late final _settings = ref.read(settingsProvider);
+  late HistoryQuery _query;
+  late Future<HistoryPage> _history;
+  int _loaded = 0;
   bool _searching = false;
   final _search = TextEditingController();
 
@@ -111,7 +121,19 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   final _deleted = <int>{};
 
   @override
+  void initState() {
+    super.initState();
+    _db.addListener(_refresh);
+    _contacts.addListener(_refresh);
+    _settings.addListener(_refresh);
+    _reload();
+  }
+
+  @override
   void dispose() {
+    _db.removeListener(_refresh);
+    _contacts.removeListener(_refresh);
+    _settings.removeListener(_refresh);
     _search.dispose();
     super.dispose();
   }
@@ -119,20 +141,35 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   void _closeSearch() => setState(() {
         _searching = false;
         _search.clear();
+        _reload();
       });
 
-  /// What the filters ask for, from the database: the chosen days only, and
-  /// oldest first from the very oldest, a page at a time either way.
-  Future<(List<CallRecord>, List<ChatMessage>)> _load(LocalDb db) async => (
-        await db.calls(limit: _limit, from: _more.from, to: _more.to, oldestFirst: _more.oldestFirst),
-        await db.messages(limit: _limit, from: _more.from, to: _more.to, oldestFirst: _more.oldestFirst),
-      );
+  void _refresh() => setState(() => _reload(keepPosition: true));
 
-  /// The next page of calls, once per page.
-  void _more300(int loaded) {
-    if (loaded < _limit) return; // all of them are here
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && loaded >= _limit) setState(() => _limit += _page);
+  void _reload({bool keepPosition = false}) {
+    final text = _search.text.trim();
+    _query = HistoryQuery(
+      scope: _filter, from: _more.from, to: _more.to,
+      direction: _more.direction, oldestFirst: _more.oldestFirst, text: text,
+      contacts: [
+        if (text.isNotEmpty) ...[
+          for (final c in _contacts.contacts) if (matchesQuery(text, [c.name])) ...c.numbers,
+          for (final w in _settings.watched) if (matchesQuery(text, [w.name])) w.ext,
+        ],
+      ],
+    );
+    if (!keepPosition) {
+      _open = null;
+      _loaded = 0;
+    }
+    _history = _db.historyPage(_query, limit: math.max(_loaded, _page));
+  }
+
+  void _nextPage(Future<HistoryPage> current, HistoryPage page) {
+    if (page.next == null || current != _history) return;
+    setState(() {
+      _history = _db.historyPage(_query, after: page.next, limit: _page).then((more) =>
+          HistoryPage([...page.calls, ...more.calls], [...page.messages, ...more.messages], next: more.next));
     });
   }
 
@@ -146,7 +183,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
           void update(HistoryFilter f) {
             setState(() {
               _more = f;
-              _limit = _page; // a new list: from its first page
+              _reload();
             });
             setPanel(() {});
           }
@@ -167,7 +204,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
           final r = _more.range;
           final days = r == null
               ? 'anyDay'.tr()
-              : latinDigits('${DateFormat.MMMd(ctx.locale.toString()).format(r.start)} – ${DateFormat.MMMd(ctx.locale.toString()).format(r.end)}');
+              : '${localDate(r.start, ctx.locale.toString())} – ${localDate(r.end, ctx.locale.toString())}';
           return SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -187,16 +224,16 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.date_range, size: 18),
-                      label: Text(days, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      label: Text(days, maxLines: 2, overflow: TextOverflow.ellipsis),
                       onPressed: () async {
                         final now = DateTime.now();
-                        final picked = await showDateRangePicker(
+                        final picked = await pickHistoryRange(
                           context: ctx,
                           firstDate: DateTime(now.year - 5),
                           lastDate: now,
                           initialDateRange: _more.range,
                         );
-                        if (picked != null) update(_more.copyWith(range: () => picked));
+                        if (picked != null && ctx.mounted && mounted) update(_more.copyWith(range: () => picked));
                       },
                     ),
                   ),
@@ -242,8 +279,8 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     return contact.isNotEmpty ? contact : g.number;
   }
 
-  void _openChat(String peer, String title) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: peer, title: title)));
+  void _openChat(String peer, String title, {String? accountId}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: peer, title: title, accountId: accountId)));
 
   void _tap(PersonDay g, String title) {
     if (g.count > 1) {
@@ -251,7 +288,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     } else if (g.calls.isNotEmpty) {
       showCallSheet(context, ref, g.calls.first);
     } else {
-      _openChat(g.number, title);
+      _openChat(g.peer, title, accountId: g.accountId);
     }
   }
 
@@ -272,7 +309,6 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final db = ref.watch(dbProvider);
     final contacts = ref.watch(contactsProvider);
     final manyAccounts = ref.watch(accountsProvider).accounts.length > 1;
     final query = _search.text.trim();
@@ -288,7 +324,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     child: TextField(
                       controller: _search,
                       autofocus: true,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _reload()),
                       decoration: InputDecoration(
                         isDense: true,
                         prefixIcon: const Icon(Icons.search),
@@ -323,50 +359,42 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: _FilterTrack(value: _filter, onChanged: (f) => setState(() => _filter = f)),
+        child: _FilterTrack(value: _filter, onChanged: (f) => setState(() {
+          _filter = f;
+          _reload();
+        })),
       ),
       const SizedBox(height: 8),
       Expanded(
         child: Stack(children: [
-          FutureBuilder<(List<CallRecord>, List<ChatMessage>)>(
-            future: _load(db),
+          FutureBuilder<HistoryPage>(
+            key: ValueKey((_filter, _more, query)),
+            future: _history,
             builder: (_, s) {
-              final (allCalls, allMessages) = s.data ?? (const <CallRecord>[], const <ChatMessage>[]);
-              final loaded = math.max(allCalls.length, allMessages.length);
-              var calls = _more.calls(allCalls.where((c) => !_deleted.contains(c.id)).toList());
-              var messages = _more.messages(allMessages);
-              switch (_filter) {
-                case _Filter.all:
-                  break;
-                case _Filter.missed:
-                  calls = calls.where((c) => c.result == CallResult.missed).toList();
-                  messages = const [];
-                case _Filter.recorded:
-                  calls = calls.where((c) => c.recordingPath.isNotEmpty).toList();
-                  messages = const [];
-                case _Filter.messages:
-                  calls = const [];
+              if (s.hasError) {
+                return Center(child: TextButton.icon(onPressed: _refresh, icon: const Icon(Icons.refresh), label: Text('retry'.tr())));
               }
-              var groups = groupByPerson(calls, messages);
+              final page = s.data;
+              if (page == null) return const Center(child: CircularProgressIndicator());
+              final current = _history;
+              final canLoad = s.connectionState == ConnectionState.done && page.next != null;
+              _loaded = page.calls.length + page.messages.length;
+              final calls = page.calls.where((c) => !_deleted.contains(c.id)).toList();
+              var groups = groupByPerson(calls, page.messages);
               if (_more.oldestFirst) groups = groups.reversed.toList();
-              if (query.isNotEmpty) {
-                groups = groups
-                    .where((g) => matchesQuery(query, [_title(g, contacts), g.number, for (final m in g.messages) m.body]))
-                    .toList();
-              }
-              if (groups.isEmpty) {
+              if (groups.isEmpty && page.next == null) {
                 // The days or the direction chosen leave nothing: say so, with the way back.
                 final narrowed = _more.direction != null || _more.range != null;
                 return _Empty(
                   icon: query.isNotEmpty || narrowed
                       ? Icons.search_off
-                      : (_filter == _Filter.messages ? Icons.chat_bubble_outline : Icons.schedule),
-                  text: (query.isNotEmpty || narrowed ? 'noMatches' : (_filter == _Filter.messages ? 'noMessages' : 'noActivity')).tr(),
+                      : (_filter == HistoryScope.messages ? Icons.chat_bubble_outline : Icons.schedule),
+                  text: (query.isNotEmpty || narrowed ? 'noMatches' : (_filter == HistoryScope.messages ? 'noMessages' : 'noActivity')).tr(),
                   action: narrowed && query.isEmpty
                       ? TextButton(
                           onPressed: () => setState(() {
                             _more = const HistoryFilter();
-                            _limit = _page;
+                            _reload();
                           }),
                           child: Text('resetFilters'.tr()),
                         )
@@ -383,7 +411,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
               return NotificationListener<ScrollNotification>(
                 // Near the end: read the next page of calls.
                 onNotification: (n) {
-                  if (n.metrics.extentAfter < 600) _more300(loaded);
+                  if (canLoad && n.depth == 0 && n.metrics.extentAfter < 600) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _nextPage(current, page);
+                    });
+                  }
                   return false;
                 },
                 child: CustomScrollView(slivers: [
@@ -398,12 +430,19 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                         itemBuilder: (_, i) => _swipeable(rows[i], _title(rows[i], contacts), manyAccounts),
                       ),
                     ]),
-                  SliverPadding(padding: EdgeInsets.only(bottom: _filter == _Filter.messages ? 88 : 16)),
+                  // Several hundred records can fold into one short row.
+                  // The next page is reachable even when nothing scrolls.
+                  if (canLoad)
+                    SliverToBoxAdapter(child: Center(child: TextButton(
+                      onPressed: () => _nextPage(current, page),
+                      child: Text('more'.tr()),
+                    ))),
+                  SliverPadding(padding: EdgeInsets.only(bottom: _filter == HistoryScope.messages ? 88 : 16)),
                 ]),
               );
             },
           ),
-          if (_filter == _Filter.messages)
+          if (_filter == HistoryScope.messages)
             PositionedDirectional(
               end: 16,
               bottom: 16,
@@ -425,7 +464,8 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   /// row's calls, with Undo. A row of messages only can't be deleted here.
   Widget _swipeable(PersonDay g, String title, bool manyAccounts) {
     final t = context.t;
-    final last = g.calls.isEmpty ? null : g.calls.first;
+    final account = ref.read(accountsProvider).byId(g.accountId);
+    final line = account == null ? g.calls.firstOrNull?.accountName ?? g.accountId : lineDescription(account);
     return Dismissible(
       key: ValueKey('${g.key}|${g.calls.map((c) => c.id).join(',')}|${g.messages.length}'),
       direction: g.calls.isEmpty ? DismissDirection.startToEnd : DismissDirection.horizontal,
@@ -434,45 +474,45 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.endToStart) return true;
         HapticFeedback.mediumImpact();
-        placeCall(context, ref, g.number, accountId: last?.accountId, name: title == g.number ? null : title);
+        placeCall(context, ref, g.number, accountId: g.accountId, name: title == g.number ? null : title);
         return false;
       },
       onDismissed: (_) => _delete(g),
       child: GestureDetector(
         // What the swipes do and more, in a menu: right-click on a
         // computer, long-press on a phone.
-        onSecondaryTapUp: isDesktop ? (d) => _rowMenu(g, title, last, d.globalPosition) : null,
+        onSecondaryTapUp: isDesktop ? (d) => _rowMenu(g, title, d.globalPosition) : null,
         onLongPressStart: isDesktop
             ? null
             : (d) {
                 Feedback.forLongPress(context);
-                _rowMenu(g, title, last, d.globalPosition);
+                _rowMenu(g, title, d.globalPosition);
               },
         child: _PersonRow(
           g: g,
           title: title,
           open: _open == g.key,
-          showAccount: manyAccounts,
+          line: manyAccounts || (account == null && ref.read(accountsProvider).accounts.isNotEmpty) ? line : '',
           onTap: () => _tap(g, title),
           onCall: (c, {play = false}) => showCallSheet(context, ref, c, play: play),
-          onChat: () => _openChat(g.number, title),
+          onChat: () => _openChat(g.peer, title, accountId: g.accountId),
         ),
       ),
     );
   }
 
-  void _rowMenu(PersonDay g, String title, CallRecord? last, Offset at) {
+  void _rowMenu(PersonDay g, String title, Offset at) {
     final settings = ref.read(settingsProvider);
-    final blocked = settings.blocked.contains(g.number);
+    final blocked = settings.blocked.contains(dialDigits(g.number));
     final messenger = ScaffoldMessenger.of(context);
     unawaited(showRowMenu(context, at, [
-      (Icons.call_outlined, 'call'.tr(), () => placeCall(context, ref, g.number, accountId: last?.accountId, name: title == g.number ? null : title), danger: false),
-      (Icons.chat_bubble_outline, 'message'.tr(), () => _openChat(g.number, title), danger: false),
+      (Icons.call_outlined, 'call'.tr(), () => placeCall(context, ref, g.number, accountId: g.accountId, name: title == g.number ? null : title), danger: false),
+      (Icons.chat_bubble_outline, 'message'.tr(), () => _openChat(g.peer, title, accountId: g.accountId), danger: false),
       (Icons.copy, 'copyNumber'.tr(), () => unawaited(Clipboard.setData(ClipboardData(text: g.number))), danger: false),
       if (blocked)
-        (Icons.check_circle_outline, 'unblock'.tr(), () => setNumberBlocked(messenger, settings, g.number, false), danger: false)
+        (Icons.check_circle_outline, 'unblock'.tr(), () => setNumberBlocked(messenger, settings, dialDigits(g.number), false), danger: false)
       else
-        (Icons.block, 'blockNumber'.tr(), () => setNumberBlocked(messenger, settings, g.number, true), danger: true),
+        (Icons.block, 'blockNumber'.tr(), () => setNumberBlocked(messenger, settings, dialDigits(g.number), true), danger: true),
       if (g.calls.isNotEmpty) (Icons.delete_outline, 'delete'.tr(), () => _delete(g), danger: true),
     ]));
   }
@@ -506,8 +546,8 @@ class _DayHeader extends SliverPersistentHeaderDelegate {
 /// All · Missed · Recorded · Messages on one pill track.
 class _FilterTrack extends StatelessWidget {
   const _FilterTrack({required this.value, required this.onChanged});
-  final _Filter value;
-  final ValueChanged<_Filter> onChanged;
+  final HistoryScope value;
+  final ValueChanged<HistoryScope> onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -516,7 +556,7 @@ class _FilterTrack extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: t.surface2, borderRadius: BorderRadius.circular(20)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        for (final f in _Filter.values)
+        for (final f in HistoryScope.values)
           Semantics(
             selected: f == value,
             button: true,
@@ -535,10 +575,10 @@ class _FilterTrack extends StatelessWidget {
                 ),
                 child: Text(
                   switch (f) {
-                    _Filter.all => 'filterAll'.tr(),
-                    _Filter.missed => 'filterMissed'.tr(),
-                    _Filter.recorded => 'filterRecorded'.tr(),
-                    _Filter.messages => 'filterMessages'.tr(),
+                    HistoryScope.all => 'filterAll'.tr(),
+                    HistoryScope.missed => 'filterMissed'.tr(),
+                    HistoryScope.recorded => 'filterRecorded'.tr(),
+                    HistoryScope.messages => 'filterMessages'.tr(),
                   },
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: f == value ? t.text : t.text2),
                 ),
@@ -607,8 +647,8 @@ String _dayLabel(DateTime d, String locale) {
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(d.year, d.month, d.day);
   if (day == today) return 'today'.tr();
-  if (day == today.subtract(const Duration(days: 1))) return 'yesterday'.tr();
-  return latinDigits(DateFormat.yMMMd(locale).format(d));
+  if (day == DateTime(now.year, now.month, now.day - 1)) return 'yesterday'.tr();
+  return localDate(d, locale);
 }
 
 String _duration(int sec) => sec >= 3600
@@ -621,6 +661,7 @@ IconData _callIcon(CallRecord c) => switch (c.result) {
       CallResult.missed => Icons.call_missed,
       CallResult.failed => Icons.error_outline,
       CallResult.declined => Icons.call_end,
+      CallResult.cancelled => Icons.phone_disabled_outlined,
       _ => c.direction == CallDirection.incoming ? Icons.call_received : Icons.call_made,
     };
 
@@ -628,6 +669,7 @@ IconData _callIcon(CallRecord c) => switch (c.result) {
 String _callWhat(CallRecord c) => switch (c.result) {
       CallResult.missed => 'missed'.tr(),
       CallResult.declined => 'declined'.tr(),
+      CallResult.cancelled => 'cancelled'.tr(),
       CallResult.failed => ['failed'.tr(), if (c.sipCode != null) '${c.sipCode}'].join(' · '),
       _ => [
           c.direction == CallDirection.incoming ? 'incoming'.tr() : 'outgoing'.tr(),
@@ -640,14 +682,15 @@ class _PersonRow extends StatelessWidget {
     required this.g,
     required this.title,
     required this.open,
-    required this.showAccount,
+    required this.line,
     required this.onTap,
     required this.onCall,
     required this.onChat,
   });
   final PersonDay g;
   final String title;
-  final bool open, showAccount;
+  final bool open;
+  final String line;
   final VoidCallback onTap, onChat;
   final void Function(CallRecord c, {bool play}) onCall;
 
@@ -686,6 +729,8 @@ class _PersonRow extends StatelessWidget {
                           fontWeight: unread ? FontWeight.w800 : FontWeight.w700,
                           color: owed > 0 ? t.missed : t.text,
                         )),
+                    if (line.isNotEmpty)
+                      Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: t.text2)),
                     if (!open) ...[const SizedBox(height: 4), _Strip(g)],
                     if (open && title != g.number)
                       Text(ltrNumbers(g.number), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 11.5)),
@@ -750,7 +795,6 @@ class _PersonRow extends StatelessWidget {
           TextSpan(style: TextStyle(fontSize: 12.5, color: missed ? t.missed : t.text), children: [
             TextSpan(text: _callWhat(c)),
             if (recorded) TextSpan(text: ' · ${'recorded'.tr()}', style: TextStyle(color: t.warn, fontWeight: FontWeight.w600)),
-            if (showAccount) TextSpan(text: ' · ${c.accountName}', style: TextStyle(color: t.text2)),
           ]),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -844,7 +888,7 @@ class _Strip extends StatelessWidget {
     final (text, fg, bg) = switch (c.result) {
       CallResult.missed => (_hm(c.startedAt), t.missed, t.dangerSoft),
       CallResult.failed => (c.sipCode != null ? '${c.sipCode}' : _hm(c.startedAt), t.warn, t.warnSoft),
-      CallResult.declined => (_hm(c.startedAt), t.text2, t.surface2),
+      CallResult.declined || CallResult.cancelled => (_hm(c.startedAt), t.text2, t.surface2),
       _ => (
           c.durationSec > 0 ? _duration(c.durationSec) : _hm(c.startedAt),
           recorded ? t.warn : t.text2,
@@ -934,12 +978,12 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
 
   void _message() {
     Navigator.pop(context);
-    Navigator.of(widget.outer).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: c.number, title: c.title)));
+    Navigator.of(widget.outer).push(MaterialPageRoute(builder: (_) => ChatScreen(peer: c.messagePeer, title: c.title, accountId: c.accountId)));
   }
 
   void _setBlocked(bool block) {
     Navigator.pop(context);
-    setNumberBlocked(ScaffoldMessenger.of(widget.outer), ref.read(settingsProvider), c.number, block);
+    setNumberBlocked(ScaffoldMessenger.of(widget.outer), ref.read(settingsProvider), dialDigits(c.number), block);
   }
 
   void _delete() {
@@ -953,8 +997,9 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final manyAccounts = ref.watch(accountsProvider).accounts.length > 1;
-    final blocked = ref.watch(settingsProvider).blocked.contains(c.number);
+    final store = ref.watch(accountsProvider);
+    final account = store.byId(c.accountId);
+    final blocked = ref.watch(settingsProvider).blocked.contains(dialDigits(c.number));
     final contacts = ref.watch(contactsProvider);
     final missed = c.result == CallResult.missed;
     final sub = [
@@ -962,11 +1007,12 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
       switch (c.result) {
         CallResult.missed => 'missed'.tr(),
         CallResult.declined => 'declined'.tr(),
+        CallResult.cancelled => 'cancelled'.tr(),
         CallResult.failed => 'failed'.tr(),
         _ => c.direction == CallDirection.incoming ? 'incoming'.tr() : 'outgoing'.tr(),
       },
       _when(c.startedAt),
-      if (manyAccounts) c.accountName,
+      if (store.accounts.length > 1) account == null ? c.accountName : lineDescription(account),
     ].join(' · ');
 
     return SafeArea(
@@ -1002,7 +1048,7 @@ class _CallSheetState extends ConsumerState<_CallSheet> {
                       : Clipboard.setData(ClipboardData(
                           text: v == 0
                               ? c.number
-                              : ['${c.title} · ${c.number}', for (final (k, val) in callInfoRows(c)) '$k: $val'].join('\n'),
+                              : ['${c.title} · ${c.number}', for (final (k, val) in callInfoRows(c, locale: context.locale.toString())) '$k: $val'].join('\n'),
                         )),
                   itemBuilder: (_) => [
                     PopupMenuItem(value: 0, child: menuRow(context, Icons.copy, 'copyNumber'.tr())),
@@ -1621,8 +1667,8 @@ class _WavePainter extends CustomPainter {
 
 /// Everything stored about a call, label and value, for troubleshooting
 /// with the PBX.
-List<(String, String)> callInfoRows(CallRecord c) {
-  String time(DateTime? d) => d == null ? '—' : DateFormat.yMMMd().add_Hms().format(d);
+List<(String, String)> callInfoRows(CallRecord c, {String locale = 'en'}) {
+  String time(DateTime? d) => d == null ? '—' : '${localDate(d, locale)} ${DateFormat.Hms().format(d)}';
   String n(num? v, [int digits = 0, String unit = '']) => v == null ? '—' : '${v.toStringAsFixed(digits)}$unit';
   return [
     ('infoStarted'.tr(), time(c.startedAt)),
@@ -1663,7 +1709,7 @@ class _CallInfoTable extends StatelessWidget {
     return ECard(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Column(children: [
-        for (final (k, v) in callInfoRows(c))
+        for (final (k, v) in callInfoRows(c, locale: context.locale.toString()))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

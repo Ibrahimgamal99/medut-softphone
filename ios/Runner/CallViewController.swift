@@ -217,6 +217,8 @@ final class CallViewController: UIViewController {
     let line: String
     if s.phase == "outgoing" || s.phase == "held" || s.link != "ok" {
       line = s.status
+    } else if let crm = s.raw["crm"] as? String, !crm.isEmpty, UIApplication.shared.isProtectedDataAvailable {
+      line = "CRM · \(crm)"
     } else if s.startedAt <= 0 && !s.name.isEmpty {
       line = s.number
     } else {

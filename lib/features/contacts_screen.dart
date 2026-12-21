@@ -270,7 +270,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
       ),
     );
     if (ok != true) return;
-    final number = ext.text.replaceAll(RegExp(r'\D'), '');
+    final number = latinDigits(ext.text).replaceAll(RegExp(r'\D'), '');
     if (!isExtension(number)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('notExtension'.tr())));

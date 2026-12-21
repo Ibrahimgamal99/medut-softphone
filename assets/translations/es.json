@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 día",
     "other": "{} días"
-  }
+  },
+  "cancelled": "Cancelada",
+  "recordingFailed": "No se pudo guardar la grabación",
+  "holdFailed": "Error de espera",
+  "storageError": "Almacenamiento seguro inaccesible. Desbloquea el dispositivo y reintenta.",
+  "messageFailed": "Mensaje no enviado",
+  "enterprise": "Organización",
+  "confirmProvision": "La conexión podría no estar cifrada o verificada. Comprueba el destino.",
+  "globalHotkeys": "Atajos globales",
+  "hotkeysBusy": "Atajo en uso",
+  "hangup": "Colgar",
+  "queue_unknown": "Cola · desconocida",
+  "queue_pending": "Cola · pendiente",
+  "queue_failed": "Error de solicitud",
+  "queue_joined": "Cola · conectado",
+  "queue_left": "Cola · desconectado",
+  "logDetails": "Incluir registros, números, servidores y mensajes"
 }

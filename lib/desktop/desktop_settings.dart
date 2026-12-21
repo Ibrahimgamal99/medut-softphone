@@ -61,6 +61,17 @@ class _DesktopSettingsSectionState extends ConsumerState<DesktopSettingsSection>
     final t = context.t;
     final s = ref.watch(settingsProvider);
     return SettingsSection(title: 'thisComputer'.tr(), children: [
+      if (Platform.isWindows)
+        SettingsTile(
+          icon: Icons.keyboard_outlined,
+          title: 'globalHotkeys'.tr(),
+          subtitle: 'Ctrl+Alt+A · ${'answer'.tr()}   Ctrl+Alt+H · ${'hangup'.tr()}',
+          trailing: Switch(value: s.globalHotkeys, onChanged: (on) async {
+            if (!await DesktopShell.instance.configureHotkeys(on) && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('hotkeysBusy'.tr())));
+            }
+          }),
+        ),
       SettingsTile(
         icon: Icons.headset_mic_outlined,
         tint: t.accent,

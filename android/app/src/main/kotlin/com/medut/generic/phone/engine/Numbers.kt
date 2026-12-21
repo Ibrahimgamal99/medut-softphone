@@ -33,6 +33,9 @@ object Numbers {
      */
     fun uriFor(input: String, domain: String, port: Int, plusReplace: String, dialPrefix: String): String {
         var s = input.trim().replace(Regex("^sips?:"), "")
+        val user = s.substringBefore('@')
+        val digits = foldDigits(user)
+        if (Regex("[+0-9*#().\\s-]+").matches(digits)) s = digits + s.substring(user.length)
         if (s.contains('@')) return s
         s = s.replace(Regex("[\\s\\-().]"), "")
         if (s.startsWith("+") && plusReplace.isNotEmpty()) s = plusReplace + s.substring(1)
@@ -108,8 +111,9 @@ object Numbers {
 
     /** The same number however it is written: the last nine digits (people.dart). */
     fun sameNumber(a: String, b: String): Boolean {
+        if ('@' in a || '@' in b) return a.trim() == b.trim()
         fun tail(n: String): String {
-            val d = n.filter { it.isDigit() }
+            val d = foldDigits(n).filter { it.isDigit() }
             return if (d.length > 9) d.substring(d.length - 9) else d
         }
         val x = tail(a)

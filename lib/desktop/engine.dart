@@ -7,16 +7,25 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/accounts.dart';
+import '../core/bidi.dart';
+import '../core/peer.dart';
 import '../core/db.dart';
 import '../sip/native_bridge.dart';
 import '../sip/quality.dart';
 import '../sip/recovery.dart';
 import '../sip/sip_status.dart';
 import '../sip/sip_service.dart' show SipService;
+import 'account_manager.dart';
 import 'account_repo.dart';
 import 'engine_config.dart';
 import 'engine_log.dart';
+import 'engine_policy.dart';
+import 'network_manager.dart';
+import 'presence_manager.dart';
+import 'recording_session.dart';
 import 'ringer.dart';
+
+part 'call_manager.dart';
 
 enum Phase {
   incoming,
@@ -58,6 +67,7 @@ class ActiveCall {
   AccountRuntime runtime;
   final bool incoming;
   String number, name;
+  String peer = '';
   Phase phase;
 
   final createdAt = DateTime.now();
@@ -66,8 +76,10 @@ class ActiveCall {
 
   /// The speaker silenced for this call (receive muted), the microphone untouched.
   bool speakerMuted = false;
-  bool recording = false;
-  String recordingPath = '';
+  final recorder = RecordingSession();
+  bool get recording => recorder.active;
+  String get recordingPath => recorder.path;
+  Future<void>? recordingChange;
   bool userDeclined = false;
   bool remoteRinging = false;
   sdk.MediaStats? stats;
@@ -98,21 +110,18 @@ class ActiveCall {
 
   /// On the consult call of an attended transfer: the held call to hand over.
   ActiveCall? transferOf;
+  ActiveCall? heldForSetup;
 
   /// On a call placed to follow the other side's transfer: the old leg.
   ActiveCall? replaces;
 
-  /// A REFER was sent for this call and has not failed yet.
-  bool transferring = false;
-
-  /// Hangs our leg up if the PBX took the transfer but never ended it.
+  final transfer = TransferAttempt();
+  bool get transferring => transfer.waiting;
   Timer? backstop;
-
-  /// The join was refused and the plain transfer to the same person tried instead.
-  bool semiTried = false;
 
   /// A status feature code (DND on, queue log-in…): kept out of the history.
   bool featureCode = false;
+  String codeKey = '';
 
   String get title => name.isNotEmpty ? name : number;
 }
@@ -126,11 +135,11 @@ class EngineHooks {
   /// Show the call screen (a call was placed or answered).
   void Function() showCall = () {};
 
-  /// The main window, with a Flutter route (`chat:<peer>`, `activity`).
+  /// The main window, with a Flutter route (`chat:<accountId>:<peer>`, `activity`).
   void Function(String route) openRoute = (_) {};
 
   void Function(int count, String latest, String title) missed = (_, _, _) {};
-  void Function(String peer, String who, String body) message = (_, _, _) {};
+  void Function(String accountId, String peer, String who, String body) message = (_, _, _, _) {};
 
   /// A call was hung up after a minute with no audio: offer to call back.
   void Function(String who, String number, String title) callLost = (_, _, _) {};
@@ -151,6 +160,13 @@ class EngineHooks {
 /// there.
 class DesktopEngine {
   DesktopEngine._();
+
+  @visibleForTesting
+  DesktopEngine.forTesting(LocalDb db, Stream<sdk.MedutEvent> events) {
+    _db = db;
+    events.listen(_onEvent);
+  }
+
   static final instance = DesktopEngine._();
 
   final hooks = EngineHooks();
@@ -163,11 +179,12 @@ class DesktopEngine {
   bool _started = false;
 
   final runtimes = <String, AccountRuntime>{};
-  final calls = <ActiveCall>[];
-  ActiveCall? focused;
+  final _manager = CallManager();
+  List<ActiveCall> get calls => _manager.calls;
+  ActiveCall? get focused => _manager.focused;
+  set focused(ActiveCall? value) => _manager.focused = value;
   final presence = <String, String>{};
-  List<String> _presenceTargets = const [];
-  final _subscribed = <String>{};
+  final _subscriptions = PresenceManager();
 
   /// A name for [number] from the Team list or the address book ('' when none); set by main.
   String Function(String number) nameFor = (_) => '';
@@ -176,28 +193,36 @@ class DesktopEngine {
   final snapshotNotifier = ValueNotifier<Map<String, Object?>>(const {'phase': 'idle'});
 
   /// Feature codes waiting to be dialed: (account id, code key, code).
-  final _codeQueue = <(String, String, String)>[];
+  final _codeQueue = <(String, String, String, DateTime)>[];
   ActiveCall? _codeCall;
+  bool _dialingCode = false;
 
   /// Sign-in tries waiting for their registration to settle.
   final _probeWaiters = <String, void Function()>{};
 
   Timer? _statusTick;
-  Timer? _applyTimer;
+  late final _accounts = AccountManager(_applyAccounts);
+  final _network = NetworkManager();
 
   // ── Start-up ──────────────────────────────────────────────────────────────
 
-  Future<void> start(LocalDb db) async {
+  Future<void> start(LocalDb db, {required EngineConfig initialConfig}) async {
     if (_started) return;
     _started = true;
+    config = initialConfig;
     _db = db;
     NativeBridge.instance.host = handle;
     try {
       EngineLog.init((await getApplicationSupportDirectory()).path);
     } catch (_) {} // tests: no folder
-    await repo.load();
     try {
-      final s = await sdk.Medut.start(config: _medutConfig(), libPath: libraryPath());
+      await repo.load();
+    } catch (_) {
+      // getAccounts retries the keyring read and reports any error to Flutter.
+      EngineLog.conn('Could not read the account store');
+    }
+    try {
+      final s = await sdk.Medut.start(config: medutConfig(), libPath: libraryPath());
       _sdk = s;
       s.events.listen(_onEvent);
       // On a network change, move calls to the new path (re-INVITE) and
@@ -208,7 +233,7 @@ class DesktopEngine {
       EngineLog.conn('SDK failed to start: $e');
       debugPrint('Medut SDK failed to start: $e');
     }
-    await _applyAccounts();
+    await _accounts.apply();
     _statusTick = Timer.periodic(const Duration(minutes: 1), (_) => _publishStatus()); // office hours
   }
 
@@ -222,6 +247,7 @@ class DesktopEngine {
   /// Unregisters everything and stops the stack (Quit).
   Future<void> shutdown() async {
     _statusTick?.cancel();
+    _accounts.dispose();
     await DesktopRinger.stop();
     for (final c in calls.toList()) {
       await _quiet(() => c.call.hangup());
@@ -234,7 +260,7 @@ class DesktopEngine {
   }
 
   // Desktop tuning: SipService._medutConfig on a wired or Wi-Fi computer.
-  sdk.MedutConfig _medutConfig() => sdk.MedutConfig(
+  sdk.MedutConfig medutConfig() => sdk.MedutConfig(
         userAgent: 'Medut/$appVersion (${Platform.operatingSystem})',
         iceGatheringTimeoutMs: 800,
         statsIntervalMs: 2000,
@@ -323,11 +349,12 @@ class DesktopEngine {
       case 'state':
         return state();
       case 'getAccounts':
-        return <Object?>[for (final a in repo.raw) Map<String, Object?>.from(a)];
+        return repo.readPersisted();
       case 'setAccounts':
         await setAccounts([
           for (final a in args['accounts'] as List? ?? const []) Map<String, Object?>.from(a as Map),
         ]);
+        return true;
       case 'setConfig':
         setConfig(args);
       case 'tryRegister':
@@ -346,7 +373,7 @@ class DesktopEngine {
       case 'queueCodes':
         queueCodes([for (final c in args['codes'] as List? ?? const []) Map<String, Object?>.from(c as Map)]);
       case 'setPresenceTargets':
-        _presenceTargets = [for (final t in args['targets'] as List? ?? const []) '$t'];
+        _subscriptions.targets = [for (final t in args['targets'] as List? ?? const []) '$t'];
         await _syncSubscriptions();
       case 'callAction':
         await action(args['name'] as String? ?? '', Map<String, Object?>.from(args['args'] as Map? ?? const {}));
@@ -375,18 +402,13 @@ class DesktopEngine {
     config = EngineConfig(j);
     _publishStatus();
     unawaited(_applyAudioPrefs()); // the microphone and speaker too
-    _scheduleApply(); // ICE servers, relay and the codec order live on the accounts
+    _accounts.schedule(); // ICE servers, relay and the codec order live on the accounts
     _push();
   }
 
   Future<void> setAccounts(List<Map<String, Object?>> list) async {
     await repo.replace(list);
-    _scheduleApply();
-  }
-
-  void _scheduleApply() {
-    _applyTimer?.cancel();
-    _applyTimer = Timer(const Duration(milliseconds: 300), () => unawaited(_applyAccounts()));
+    _accounts.schedule();
   }
 
   Future<void> _applyAccounts() async {
@@ -401,7 +423,13 @@ class DesktopEngine {
     }
     for (final id in runtimes.keys.toList()) {
       final rt = runtimes[id]!;
-      if (!wanted.containsKey(id) && !rt.probe && !calls.any((c) => c.runtime.cfg.id == id)) await _destroy(id);
+      if (!wanted.containsKey(id) && !rt.probe) {
+        if (calls.any((c) => c.runtime.cfg.id == id)) {
+          _accounts.defer(id);
+        } else {
+          await _destroy(id);
+        }
+      }
     }
     for (final c in wanted.values) {
       final rt = runtimes[c.id];
@@ -423,11 +451,14 @@ class DesktopEngine {
       await rt.account?.unregister();
       await rt.account?.destroy();
     });
-    _subscribed.removeWhere((k) => k.startsWith('$id|'));
+    _subscriptions.forget(id);
   }
 
   Future<void> _recreate(SipAccountConfig c) async {
-    if (calls.any((x) => x.runtime.cfg.id == c.id)) return; // never under a live call
+    if (calls.any((x) => x.runtime.cfg.id == c.id)) {
+      _accounts.defer(c.id);
+      return;
+    }
     final wasProbe = runtimes[c.id]?.probe == true;
     await _destroy(c.id);
     final s = _sdk;
@@ -435,6 +466,9 @@ class DesktopEngine {
     final rt = AccountRuntime(c, _signature(c))..probe = wasProbe;
     runtimes[c.id] = rt;
     try {
+      if (c.mediaEnc == 'sdes' && !const {'tls', 'wss'}.contains(c.transport)) {
+        throw StateError('SDES requires TLS or WSS');
+      }
       final acct = await s.createAccount(c.aor, c.password, config: _accountConfig(c));
       if (runtimes[c.id] != rt) {
         await _quiet(() => acct.destroy()); // replaced while it was being made
@@ -584,7 +618,7 @@ class DesktopEngine {
       case sdk.CallStateEvent():
         unawaited(_onCallState(e));
       case sdk.MediaStatsEvent():
-        final ac = _find(e.call);
+        final ac = _manager.find(e.call);
         if (ac == null) return;
         final s = e.stats;
         ac.stats = s;
@@ -605,16 +639,17 @@ class DesktopEngine {
         ac.figures.add(tick, talking: ac.phase == Phase.active);
         _push();
       case sdk.SdpNegotiationEvent():
-        _find(e.call)?.crypto = e.negotiatedCrypto ?? '';
+        _manager.find(e.call)?.crypto = e.negotiatedCrypto ?? '';
       case sdk.TransferRequestEvent():
         unawaited(_onTransferRequest(e));
       case sdk.TransferFailedEvent():
         _onTransferFailed(e);
       case sdk.NetworkEvent():
         EngineLog.conn('network ${e.stage.name}${e.localAddr.isNotEmpty ? ' ${e.localAddr}' : ''}');
+        if (e.stage == sdk.NetworkStage.down) _dropCodes();
         // Online or not: the banner over the app.
         if (e.stage == sdk.NetworkStage.down || e.stage == sdk.NetworkStage.up) unawaited(_checkOnline());
-        final ac = e.call == null ? null : _find(e.call!);
+        final ac = e.call == null ? null : _manager.find(e.call!);
         if (ac == null) return;
         final link = switch (e.stage) {
           sdk.NetworkStage.callMigrating || sdk.NetworkStage.callDeferred || sdk.NetworkStage.callIceStale => 'reconnecting',
@@ -624,7 +659,7 @@ class DesktopEngine {
         };
         _setLink(ac, link);
       case sdk.QualityAlertEvent():
-        final ac = _find(e.call);
+        final ac = _manager.find(e.call);
         if (ac == null || e.issue != sdk.QualityIssue.mediaStall) return;
         _setLink(ac, e.recovering ? 'ok' : 'weak');
       case sdk.LogEvent():
@@ -664,6 +699,7 @@ class DesktopEngine {
           _armEscalation(rt);
         }
     }
+    if (const {'failed', 'off', 'reconnecting'}.contains(rt.status)) _dropCodes(rt.cfg.id);
     // Each refresh reports "registered" again: publish and subscribe only on arrival.
     if (rt.status == 'registered' && was != 'registered') {
       _publishStatusFor(rt);
@@ -712,31 +748,19 @@ class DesktopEngine {
     });
   }
 
-  DateTime? _lastFlush;
-
-  /// Drops every SIP connection and registers again on fresh ones; at most once per [flushGap].
   Future<bool> _flushConnections(String why) async {
     final s = _sdk;
-    final now = DateTime.now();
-    if (s == null || !flushAllowed(_lastFlush, now)) return false;
-    _lastFlush = now;
-    EngineLog.conn('resetting the connections: $why');
-    try {
+    if (s == null) return false;
+    return _network.flush(() async {
+      EngineLog.conn('resetting the connections: $why');
       await s.networkChanged();
-      return true;
-    } catch (_) {
-      return false;
-    }
+    });
   }
 
-  /// The computer has a network at all (the offline banner).
-  bool online = true;
+  bool get online => _network.online;
 
   Future<void> _checkOnline() async {
-    final up = await _orElse(() async => await _sdk?.networkIsUp() ?? true, true);
-    if (up == online) return;
-    online = up;
-    pushState();
+    if (await _network.check(() => _orElse(() async => await _sdk?.networkIsUp() ?? true, true))) pushState();
   }
 
   /// The link of [ac] changed. While no audio flows the call says
@@ -779,11 +803,11 @@ class DesktopEngine {
   }
 
   Future<void> _onMessage(AccountRuntime rt, sdk.MessageEvent e) async {
-    final peer = userPart(e.fromUri);
+    final peer = canonicalPeer(e.fromUri);
     await _db.addMessage(ChatMessage(accountId: rt.cfg.id, peer: peer, body: e.body, outgoing: false, at: DateTime.now()));
     if (!hooks.foreground()) {
-      final who = nameFor(peer);
-      hooks.message(peer, who.isEmpty ? peer : who, e.body);
+      final who = nameFor(userPart(peer));
+      hooks.message(rt.cfg.id, peer, who.isEmpty ? peer : who, e.body);
     }
     NativeBridge.instance.deliver('historyChanged');
   }
@@ -806,17 +830,18 @@ class DesktopEngine {
     final def = repo.defaultAccount;
     final rt = def == null ? null : runtimes[def.id];
     if (rt == null || rt.status != 'registered') return;
-    final want = {for (final t in _presenceTargets) '${rt.cfg.id}|$t'};
-    for (final key in _subscribed.difference(want).toList()) {
-      final i = key.indexOf('|');
-      final o = runtimes[key.substring(0, i)];
-      if (o != null) await _quiet(() async => o.account?.unsubscribePresence(uriFor(o.cfg, key.substring(i + 1))));
-      _subscribed.remove(key);
-    }
-    for (final key in want.difference(_subscribed)) {
-      await _quiet(() async => rt.account?.subscribePresence(uriFor(rt.cfg, key.substring(key.indexOf('|') + 1))));
-      _subscribed.add(key);
-    }
+    await _subscriptions.sync(rt.cfg.id, (line, target, subscribe) async {
+      final owner = runtimes[line];
+      final account = owner?.account;
+      if (owner == null || account == null) throw StateError('No presence account');
+      final uri = uriFor(owner.cfg, target);
+      if (subscribe) {
+        await account.subscribePresence(uri);
+        if (owner != runtimes[line]) throw StateError('Account replaced');
+      } else {
+        await account.unsubscribePresence(uri);
+      }
+    });
   }
 
   /// Status feature codes to dial, one after the other as ordinary calls, so
@@ -826,20 +851,40 @@ class DesktopEngine {
       final id = c['accountId'] as String?;
       final code = c['code'] as String?;
       if (id == null || code == null) continue;
-      _codeQueue.add((id, c['key'] as String? ?? '', code));
+      _codeQueue.add((id, c['key'] as String? ?? '', code, DateTime.now()));
     }
     _publishStatus();
     unawaited(_dialNextCode());
   }
 
+  void _dropCodes([String? line]) {
+    for (final (id, key, _, _) in _codeQueue) {
+      if (line == null || id == line) _queueResult(id, key, 'failed');
+    }
+    _codeQueue.removeWhere((c) => line == null || c.$1 == line);
+    final call = _codeCall;
+    if (call != null && (line == null || call.runtime.cfg.id == line)) {
+      _queueResult(call.runtime.cfg.id, call.codeKey, 'unknown');
+    }
+  }
+
+  void _queueResult(String id, String key, String status) {
+    NativeBridge.instance.deliver('queueResult', {'accountId': id, 'key': key, 'status': status});
+  }
+
   /// Dials the next waiting feature code, once no call is up.
   Future<void> _dialNextCode() async {
-    if (_codeCall != null || _codeQueue.isEmpty || calls.isNotEmpty) return;
-    final (id, key, code) = _codeQueue.removeAt(0);
-    EngineLog.conn('status code: $key $code');
-    final ac = await dial(code, id, config.label('code_$key', key), show: false);
+    if (_dialingCode || _codeCall != null || _codeQueue.isEmpty || calls.isNotEmpty) return;
+    final (id, key, code, queuedAt) = _codeQueue.removeAt(0);
+    final fresh = DateTime.now().difference(queuedAt) < const Duration(seconds: 90);
+    final connected = fresh && online && runtimes[id]?.status == 'registered';
+    _dialingCode = true;
+    final ac = connected ? await dial(code, id, config.label('code_$key', key), show: false) : null;
+    _dialingCode = false;
+    _queueResult(id, key, EnginePolicy.queueStatus(connected, ac == null ? 'rejected' : 'accepted'));
     if (ac == null) return _dialNextCode();
     ac.featureCode = true;
+    ac.codeKey = key;
     _codeCall = ac;
     // The PBX hangs up after its announcement; if it does not, we do.
     ac.backstop = Timer(const Duration(seconds: 20), () {
@@ -848,21 +893,6 @@ class DesktopEngine {
   }
 
   // ── Calls ─────────────────────────────────────────────────────────────────
-
-  ActiveCall? _find(sdk.Call c) {
-    for (final ac in calls) {
-      if (ac.call.id == c.id) return ac;
-    }
-    return null;
-  }
-
-  ActiveCall? _byId(String? id) {
-    if (id == null || id.isEmpty) return null;
-    for (final ac in calls) {
-      if (ac.id == id) return ac;
-    }
-    return null;
-  }
 
   AccountRuntime? _runtimeOf(sdk.Account? a) {
     if (a == null) return null;
@@ -882,7 +912,7 @@ class DesktopEngine {
   /// calls are already up or under Do not disturb (unless a favourite or a
   /// repeat caller gets through; one turned away by Do not disturb still
   /// shows as missed). Null lets it ring.
-  Future<int?> _refusal(sdk.Call call, AccountRuntime? rt, String number, String shown) async {
+  Future<int?> _refusal(String peer, AccountRuntime? rt, String number, String shown) async {
     if (rt == null) return 480;
     if (config.blocked.contains(number)) {
       EngineLog.conn('blocked call from $number');
@@ -898,6 +928,7 @@ class DesktopEngine {
         name: name,
         direction: CallDirection.incoming,
         result: CallResult.missed,
+        remoteUri: peer,
         startedAt: DateTime.now(),
       ));
       NativeBridge.instance.deliver('historyChanged');
@@ -924,9 +955,9 @@ class DesktopEngine {
   Future<void> _onIncoming(sdk.IncomingCallEvent e) async {
     final call = e.call;
     final rt = _runtimeOf(call.account);
-    final number = userPart(e.fromUri);
+    final number = userPart(canonicalPeer(e.fromUri));
     final shown = e.displayName ?? '';
-    final code = await _refusal(call, rt, number, shown);
+    final code = await _refusal(canonicalPeer(e.fromUri), rt, number, shown);
     if (code != null) {
       await _quiet(() => call.reject(
             statusCode: code,
@@ -935,6 +966,7 @@ class DesktopEngine {
       return;
     }
     final ac = ActiveCall(await _callIdOf(call), call, rt!, true, number, _nameOr(number, shown), Phase.incoming);
+    ac.peer = canonicalPeer(e.fromUri);
     if (call.state.isTerminal) return; // the caller gave up while we looked
     calls.add(ac);
     // A second call while talking is "call waiting": the live one stays in front.
@@ -959,7 +991,7 @@ class DesktopEngine {
   /// on, and the call is still going.
   void _syncRinging() {
     final ringing = calls.any((c) => c.phase == Phase.incoming);
-    final waiting = _waitingCall() != null;
+    final waiting = _manager.waiting != null;
     final f = focused;
     final back = !ringing && f != null && !f.incoming && f.phase == Phase.outgoing && f.remoteRinging && config.ringback;
     if (waiting) {
@@ -985,7 +1017,7 @@ class DesktopEngine {
   bool _ringShown = false;
 
   Future<void> _onCallState(sdk.CallStateEvent e) async {
-    final ac = _find(e.call);
+    final ac = _manager.find(e.call);
     if (ac == null) return;
     switch (e.state) {
       // "180 Ringing": the far end rings. "183 Session Progress" is early
@@ -996,9 +1028,11 @@ class DesktopEngine {
         // Answered from somewhere else: the call on screen follows.
         if (focused != ac && focused?.phase != Phase.active && ac.phase == Phase.incoming) focused = ac;
         final first = ac.answeredAt == null;
-        ac.info = await _orElse(() => ac.call.info(), null) ?? ac.info;
+        ac.heldForSetup = null;
         if (first) ac.answeredAt = DateTime.now();
         ac.phase = Phase.active;
+        ac.info = await _orElse(() => ac.call.info(), null) ?? ac.info;
+        if (!calls.contains(ac)) return;
         // We followed a transfer and the new party answered: the old leg goes.
         final old = ac.replaces;
         ac.replaces = null;
@@ -1020,26 +1054,26 @@ class DesktopEngine {
   }
 
   Future<void> _finish(ActiveCall ac, bool failed, String? reason, sdk.CallState state) async {
-    if (!calls.remove(ac)) return;
+    if (!_manager.release(ac)) return;
+    final lineId = ac.runtime.cfg.id;
+    _accounts.released(lineId, stillInUse: calls.any((c) => c.runtime.cfg.id == lineId));
     ac.autoAnswer?.cancel();
+    ac.transfer.cancel();
     ac.backstop?.cancel();
     // Ended by the other side while recording: the SDK has already closed
     // the file but left its WAV header saying "no audio".
-    if (ac.recording) {
-      ac.recording = false;
-      await SipService.repairWav(ac.recordingPath);
-    }
+    await ac.recordingChange;
+    if (ac.recording) await _toggleRecord(ac, remoteEnd: true);
     for (final c in calls) {
       if (c.transferOf == ac) c.transferOf = null;
       if (c.replaces == ac) c.replaces = null;
     }
     // The person we were consulting hung up, declined or never answered:
     // the caller waiting on hold comes back rather than being left there.
-    final waiting = ac.transferOf;
+    final waiting = ac.transferOf ?? ac.heldForSetup;
     if (waiting != null && calls.contains(waiting) && !waiting.transferring && waiting.phase == Phase.held) {
       await _resume(waiting);
     }
-    if (focused == ac) focused = calls.firstOrNull;
     _syncRinging();
 
     if (_codeCall == ac) _codeCall = null;
@@ -1048,16 +1082,16 @@ class DesktopEngine {
       Timer(const Duration(milliseconds: 800), () => unawaited(_dialNextCode()));
     }
     if (ac.featureCode) {
+      _queueResult(lineId, ac.codeKey, EnginePolicy.queueStatus(online, failed ? 'rejected' : 'ended'));
       _push();
       pushState();
       return;
     }
 
     final answered = ac.answeredAt != null;
-    final result = ac.incoming
-        // Unanswered and ended here was declined; ended by the caller or the network, missed.
-        ? (answered ? CallResult.answered : (ac.userDeclined || ac.endedLocally ? CallResult.declined : CallResult.missed))
-        : (failed && !answered ? CallResult.failed : CallResult.answered);
+    final result = CallResult.values.byName(
+      EnginePolicy.outcome(ac.incoming, state.name, answered, ac.userDeclined || ac.endedLocally),
+    );
     // Figures only from ticks that measured something, the media path only
     // if audio ever arrived: a call that never connected keeps none.
     final q = ac.figures;
@@ -1091,7 +1125,7 @@ class DesktopEngine {
           ? ''
           : (ac.crypto.isNotEmpty ? ac.crypto : (cfg.mediaEnc == 'none' ? 'none' : cfg.mediaEnc)),
       callId: (info?.callId.isNotEmpty ?? false) ? info!.callId : ac.id,
-      remoteUri: info?.peerUri ?? '',
+      remoteUri: (info?.peerUri.contains('@') ?? false) ? info!.peerUri : ac.peer,
       localUri: info?.localUri ?? '',
       setupMs: (info?.setupDuration.inMilliseconds ?? 0) > 0 ? info!.setupDuration.inMilliseconds : null,
       endReason: (reason ?? '').isNotEmpty ? reason! : state.name,
@@ -1120,15 +1154,10 @@ class DesktopEngine {
     return config.label('callRejected', 'Call rejected ({reason})', {'reason': '$code $phrase'.trim()});
   }
 
-  /// A second call ringing on top of one already up.
-  ActiveCall? _waitingCall() => calls.every((c) => c.phase == Phase.incoming)
-      ? null
-      : calls.where((c) => c.phase == Phase.incoming && c != focused).firstOrNull;
-
   /// Answer the call waiting: the call you are on goes on hold (Swap brings
   /// it back), or with [endCurrent] is hung up first.
   Future<void> _acceptWaiting(bool endCurrent) async {
-    final w = _waitingCall();
+    final w = _manager.waiting;
     if (w == null) return;
     if (endCurrent) {
       for (final other in calls.toList()) {
@@ -1152,7 +1181,10 @@ class DesktopEngine {
   // ── Actions from the call screen, the pop-up, the tray and Flutter ────────
 
   Future<void> action(String name, [Map<String, Object?> args = const {}]) async {
-    final ac = _byId(args['callId'] as String?) ?? focused;
+    final id = args['callId'] as String?;
+    final explicit = id != null && id.isNotEmpty;
+    final ac = explicit ? _manager.byId(id) : focused;
+    if (explicit && ac == null) return;
     switch (name) {
       case 'answer':
         if (ac != null) await answer(ac);
@@ -1188,13 +1220,16 @@ class DesktopEngine {
       case 'acceptWaiting':
         await _acceptWaiting(args['endCurrent'] == true);
       case 'declineWaiting':
-        final w = _waitingCall();
+        final w = _manager.waiting;
         if (w != null) await decline(w, 486);
       case 'completeTransfer':
         await _completeTransfer();
       case 'cancelTransfer':
         final consult = calls.where((c) => c.transferOf != null).firstOrNull;
-        if (consult != null) await hangup(consult, why: 'back to the caller');
+        if (consult != null) {
+          await _rollbackTransfer(consult.transferOf!);
+          await hangup(consult, why: 'back to the caller');
+        }
       case 'transferBlind':
         final target = (args['target'] as String? ?? '').trim();
         if (focused != null && target.isNotEmpty) await _refer(focused!, target);
@@ -1210,18 +1245,25 @@ class DesktopEngine {
       case 'reply' || 'message':
         if (ac == null) return;
         if (name == 'reply') await decline(ac, 486);
-        hooks.openRoute('chat:${ac.number}');
+        hooks.openRoute('chat:${ac.runtime.cfg.id}:${ac.peer.isEmpty ? ac.number : ac.peer}');
     }
   }
 
   Future<void> answer(ActiveCall ac) async {
     if (ac.phase != Phase.incoming) return;
-    for (final other in calls.toList()) {
-      if (other != ac && other.phase == Phase.active && !other.endedLocally) await _hold(other);
-    }
+    final previous = calls.where((c) => c != ac && c.phase == Phase.active && !c.endedLocally).firstOrNull;
+    if (previous != null && !await _hold(previous)) return;
     focused = ac;
     ac.autoAnswer?.cancel();
-    await _quiet(() => ac.call.answer());
+    try {
+      ac.heldForSetup = previous;
+      await ac.call.answer();
+    } catch (_) {
+      ac.heldForSetup = null;
+      if (previous != null && calls.contains(previous)) await _resume(previous);
+      _notice(config.label('callFailed', 'Call failed'));
+      return;
+    }
     hooks.showCall();
     _push();
     pushState();
@@ -1238,10 +1280,8 @@ class DesktopEngine {
     ac.endedLocally = true;
     // Close the recording while the call still exists: once it has ended
     // the SDK has freed it.
-    if (ac.recording) {
-      await _quiet(() => ac.call.recordStop());
-      ac.recording = false;
-    }
+    await ac.recordingChange;
+    if (ac.recording) await _toggleRecord(ac);
     if (ac.phase == Phase.incoming) {
       await decline(ac);
     } else {
@@ -1257,21 +1297,32 @@ class DesktopEngine {
     pushState(); // the floating call card shows it too
   }
 
-  Future<void> _hold(ActiveCall ac) async {
-    if (ac.phase != Phase.active) return;
-    await _quiet(() => ac.call.hold());
-    // Silent while held, even if the PBX refuses the hold.
+  Future<bool> _hold(ActiveCall ac) async {
+    if (ac.phase != Phase.active) return false;
+    try {
+      await ac.call.hold();
+    } catch (_) {
+      _notice(config.label('holdFailed', 'Could not change call hold'));
+      return false;
+    }
+    if (!calls.contains(ac)) return false;
     await _quiet(() => ac.call.mute(on: true));
     ac.phase = Phase.held;
     _push();
     pushState();
+    return true;
   }
 
   Future<void> _resume(ActiveCall ac) async {
-    for (final other in calls.toList()) {
-      if (other != ac && other.phase == Phase.active) await _hold(other);
+    final previous = calls.where((c) => c != ac && c.phase == Phase.active).firstOrNull;
+    if (previous != null && !await _hold(previous)) return;
+    try {
+      await ac.call.resume();
+    } catch (_) {
+      if (previous != null && calls.contains(previous)) await _resume(previous);
+      _notice(config.label('holdFailed', 'Could not change call hold'));
+      return;
     }
-    await _quiet(() => ac.call.resume());
     await _quiet(() => ac.call.mute(on: ac.muted));
     ac.phase = Phase.active;
     focused = ac;
@@ -1279,23 +1330,27 @@ class DesktopEngine {
     pushState();
   }
 
-  Future<void> _toggleRecord(ActiveCall ac) async {
-    if (!ac.recording && config.recordingMode == 'off') return;
-    if (ac.recording) {
-      await _quiet(() => ac.call.recordStop());
-      ac.recording = false;
-    } else {
-      final dir = config.recordingDir.isNotEmpty ? config.recordingDir : p.join(Directory.systemTemp.path, 'medut');
-      await Directory(dir).create(recursive: true);
-      ac.recordingPath = p.join(dir, SipService.recordingName(ac.number, ac.name, DateTime.now()));
-      try {
-        await ac.call.recordStart(ac.recordingPath);
-        ac.recording = true;
-      } catch (e) {
-        _notice('$e');
+  Future<void> _toggleRecord(ActiveCall ac, {bool remoteEnd = false}) async {
+    if (ac.recordingChange != null) return;
+    if (!ac.recording && (config.recordingMode == 'off' || !calls.contains(ac))) return;
+    final done = Completer<void>();
+    ac.recordingChange = done.future;
+    try {
+      if (ac.recording) {
+        if (!remoteEnd) await ac.call.recordStop();
+        await ac.recorder.finish();
+      } else {
+        final dir = config.recordingDir.isNotEmpty ? config.recordingDir : p.join(Directory.systemTemp.path, 'medut');
+        final path = p.join(dir, SipService.recordingName(ac.number, ac.name, DateTime.now()));
+        await ac.recorder.start(path, (target) async { await ac.call.recordStart(target); });
       }
+    } catch (_) {
+      _notice(config.label('recordingFailed', 'Could not save the call recording'));
+    } finally {
+      ac.recordingChange = null;
+      done.complete();
+      _push();
     }
-    _push();
   }
 
   // ── Placing calls and transfers ───────────────────────────────────────────
@@ -1310,14 +1365,10 @@ class DesktopEngine {
   }
 
   AccountRuntime? _accountFor(String number, String? accountId) {
-    final asked = runtimes[accountId];
-    if (asked != null && !asked.probe) return asked;
-    for (final r in config.dialRules) {
-      final rt = runtimes[r.accountId];
-      if (r.matches(number) && rt != null && !rt.probe) return rt;
-    }
-    final def = repo.defaultAccount;
-    return def == null ? null : runtimes[def.id];
+    final enabled = repo.all.where((a) => a.enabled && runtimes[a.id]?.probe == false).map((a) => a.id).toSet();
+    final rule = config.dialRules.where((r) => r.matches(number) && enabled.contains(r.accountId)).firstOrNull;
+    final id = EnginePolicy.line(accountId, rule?.accountId ?? repo.defaultAccount?.id, enabled);
+    return runtimes[id];
   }
 
   /// Places a call; an active call is put on hold first ("Add call").
@@ -1339,7 +1390,8 @@ class DesktopEngine {
     void step() {
       final rt = _accountFor(target, null);
       if (calls.isNotEmpty || rt == null) {
-        _linkWait = null; // a call came in meanwhile, or the account went
+        _linkWait = null; // Keep the original address for confirmation.
+        NativeBridge.instance.deliver('openRoute', {'route': 'dial:$target'});
       } else if (rt.status == 'registered') {
         _linkWait = null;
         EngineLog.conn('click-to-call: calling $target');
@@ -1349,7 +1401,7 @@ class DesktopEngine {
       } else if (DateTime.now().difference(since) > _linkWaitFor) {
         _linkWait = null;
         EngineLog.conn('click-to-call: not registered after ${_linkWaitFor.inSeconds}s');
-        _notice(config.label('linkNotConnected', 'Not connected yet. The number is in the keypad.'));
+        if (!target.contains('@')) _notice(config.label('linkNotConnected', 'Not connected yet. The number is in the keypad.'));
         NativeBridge.instance.deliver('openRoute', {'route': 'dial:$target'});
       } else {
         _linkWait = Timer(const Duration(milliseconds: 250), step);
@@ -1373,13 +1425,14 @@ class DesktopEngine {
       _notice(config.label('twoCallsMax', 'You can have two calls at once'));
       return null;
     }
-    for (final other in calls.toList()) {
-      if (other.phase == Phase.active) await _hold(other);
-    }
+    final previous = calls.where((c) => c.phase == Phase.active).firstOrNull;
+    if (previous != null && !await _hold(previous)) return null;
     try {
       final call = await acct.call(uriFor(rt.cfg, input));
       final number = userPart(input);
-      final ac = ActiveCall(await _callIdOf(call), call, rt, false, number, name ?? nameFor(number), Phase.outgoing);
+      final ac = ActiveCall(await _callIdOf(call), call, rt, false, number, name ?? nameFor(number), Phase.outgoing)
+        ..heldForSetup = previous
+        ..peer = canonicalPeer(input);
       calls.add(ac);
       focused = ac;
       _push();
@@ -1387,6 +1440,7 @@ class DesktopEngine {
       if (show) hooks.showCall();
       return ac;
     } catch (e) {
+      if (previous != null && calls.contains(previous) && previous.phase == Phase.held) await _resume(previous);
       _notice('${config.label('callFailed', "Couldn't place the call")}: ${e is sdk.MedutException ? e.message ?? e.code : e}');
       return null;
     }
@@ -1396,21 +1450,26 @@ class DesktopEngine {
   /// takes the call; a refusal comes back as TransferFailed and the call
   /// carries on. If neither happens, our leg is hung up after 20 s.
   Future<void> _refer(ActiveCall ac, String target) async {
-    ac.transferring = true;
-    try {
-      await ac.call.transfer(SipService.referUri(ac.runtime.cfg, target));
-    } catch (e) {
-      _notice('${config.label('transferFailed', 'Transfer failed')}: $e');
-    }
-    _armBackstop(ac);
-    _push();
+    await _transfer(ac, () => ac.call.transfer(SipService.referUri(ac.runtime.cfg, target)));
   }
 
-  void _armBackstop(ActiveCall ac) {
-    ac.backstop?.cancel();
-    ac.backstop = Timer(const Duration(seconds: 20), () {
-      if (calls.contains(ac) && ac.transferring) unawaited(hangup(ac, why: 'transfer not confirmed in time'));
-    });
+  Future<void> _transfer(ActiveCall ac, Future<void> Function() request) async {
+    try {
+      final accepted = await ac.transfer.send(request, () {
+        if (calls.contains(ac)) unawaited(hangup(ac, why: 'transfer not confirmed in time'));
+      });
+      if (accepted) _push();
+    } catch (e) {
+      await _rollbackTransfer(ac);
+      _notice('${config.label('transferFailed', 'Transfer failed')}: $e');
+    }
+  }
+
+  Future<void> _rollbackTransfer(ActiveCall ac) async {
+    ac.transfer.cancel();
+    // A live consult stays available for Back to caller or another attempt.
+    if (ac.phase == Phase.held && !calls.any((c) => c.transferOf == ac)) await _resume(ac);
+    _push();
   }
 
   /// Joins the held caller to the person consulted (REFER with Replaces).
@@ -1421,18 +1480,12 @@ class DesktopEngine {
     final original = consult?.transferOf;
     if (consult == null || original == null) return;
     if (consult.phase == Phase.outgoing || consult.phase == Phase.incoming) {
+      consult.heldForSetup = null;
       consult.transferOf = null; // its end must not take the caller off hold
       await hangup(consult, why: 'consulted party not answering; blind transfer instead');
-      await _refer(original, consult.number);
+      await _refer(original, consult.peer.isEmpty ? consult.number : consult.peer);
     } else {
-      original.transferring = true;
-      try {
-        await original.call.attendedTransfer(consult.call);
-      } catch (e) {
-        _notice('${config.label('transferFailed', 'Transfer failed')}: $e');
-      }
-      _armBackstop(original);
-      _push();
+      await _transfer(original, () => original.call.attendedTransfer(consult.call));
     }
   }
 
@@ -1441,7 +1494,7 @@ class DesktopEngine {
     // drop the old leg once the new one answers. The transferor waits for an
     // answer either way, so one we cannot follow is refused.
     if (e.autoFollowed) return;
-    final old = _find(e.call);
+    final old = _manager.find(e.call);
     final next = old == null ? null : await _orElse(() => e.call.transferAccept(), null);
     if (old == null || next == null) {
       await _quiet(() => e.call.transferReject());
@@ -1449,6 +1502,7 @@ class DesktopEngine {
     }
     final number = userPart(e.referToUri);
     final ac = ActiveCall(await _callIdOf(next), next, old.runtime, false, number, nameFor(number), Phase.outgoing)
+      ..peer = canonicalPeer(e.referToUri)
       ..replaces = old;
     calls.add(ac);
     focused = ac;
@@ -1457,33 +1511,20 @@ class DesktopEngine {
   }
 
   void _onTransferFailed(sdk.TransferFailedEvent e) {
-    final ac = _find(e.call);
-    if (ac != null) {
-      ac.backstop?.cancel();
-      final consult = calls.where((c) => c.transferOf == ac).firstOrNull;
-      if (consult != null && !ac.semiTried) {
-        // The PBX would not join the two calls: send the caller to the same
-        // person as a plain transfer instead.
-        ac.semiTried = true;
-        consult.transferOf = null;
-        unawaited(hangup(consult, why: 'attended transfer refused; plain transfer instead').then((_) => _refer(ac, consult.number)));
-        return;
-      }
-      ac.transferring = false;
-      if (ac.phase == Phase.held) unawaited(_resume(ac));
-      _push();
-    }
+    final ac = _manager.find(e.call) ?? calls.where((c) => c.transferring).singleOrNull;
+    if (ac != null) unawaited(_rollbackTransfer(ac));
     final why = e.reason;
     _notice(config.label('transferFailed', 'Transfer failed') + (why.isEmpty ? '' : ': $why'));
   }
 
   Future<String?> sendMessage(String peer, String body, String? accountId) async {
+    peer = canonicalPeer(peer);
     final rt = _accountFor(peer, accountId);
     final acct = rt?.account;
     if (rt == null || acct == null) return _noAccountText();
     try {
       await acct.sendMessage(uriFor(rt.cfg, peer), body);
-      await _db.addMessage(ChatMessage(accountId: rt.cfg.id, peer: userPart(peer), body: body, outgoing: true, at: DateTime.now(), read: true));
+      await _db.addMessage(ChatMessage(accountId: rt.cfg.id, peer: peer, body: body, outgoing: true, at: DateTime.now(), read: true));
       NativeBridge.instance.deliver('historyChanged');
       return null;
     } catch (e) {
@@ -1498,8 +1539,9 @@ class DesktopEngine {
 
   /// The same number however it is written: the last nine digits (people.dart).
   static bool sameNumber(String a, String b) {
+    if (a.contains('@') || b.contains('@')) return a.trim() == b.trim();
     String tail(String n) {
-      final d = n.replaceAll(RegExp(r'\D'), '');
+      final d = latinDigits(n).replaceAll(RegExp(r'\D'), '');
       return d.length > 9 ? d.substring(d.length - 9) : d;
     }
 
@@ -1544,7 +1586,7 @@ class DesktopEngine {
     var level = tick?.level ?? 0;
     if (link != 'ok') level = 1;
     final l = config;
-    final w = _waitingCall();
+    final w = _manager.waiting;
     // Call waiting: who is calling, and Decline / End & answer / Hold & answer.
     final waiting = w == null
         ? null

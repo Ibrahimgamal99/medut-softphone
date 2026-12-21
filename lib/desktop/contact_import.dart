@@ -1,3 +1,4 @@
+import '../core/bidi.dart';
 import '../core/contacts.dart';
 
 /// People and their numbers from an exported address book: vCard (.vcf, any
@@ -136,7 +137,8 @@ List<List<String>> _csvRows(String text) {
 
 /// A dialable number: digits, a leading +, * and #; the rest is formatting.
 String _number(String v) {
-  final s = v.trim();
+  final s = dialDigits(v.trim());
+  if (s.contains('@')) return s;
   final plus = s.startsWith('+');
   final digits = s.replaceAll(RegExp(r'[^\d*#]'), '');
   return digits.isEmpty ? '' : (plus ? '+$digits' : digits);
