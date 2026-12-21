@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:medut_phone/core/accounts.dart';
 import 'package:medut_phone/core/contacts.dart';
 import 'package:medut_phone/core/db.dart';
+import 'package:medut_phone/core/people.dart';
 import 'package:medut_phone/core/providers.dart';
 import 'package:medut_phone/core/settings.dart';
 import 'package:medut_phone/core/theme.dart';
@@ -49,6 +50,14 @@ final _messages = [
 class _FakeDb extends ChangeNotifier implements LocalDb {
   final deleted = <int>[];
   final restored = <int>[];
+
+  @override
+  Future<HistoryPage> historyPage(HistoryQuery query, {HistoryCursor? after, int limit = 300}) async {
+    final history = await calls();
+    final notes = _messages.where((m) => matchesQuery(query.text, [m.body, m.peer])).toList();
+    return HistoryPage(history.where((c) => matchesQuery(query.text, [c.name, c.number]) ||
+        query.contacts.contains(c.number)).toList(), notes);
+  }
 
   @override
   Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async =>
@@ -111,7 +120,7 @@ void main() {
         settingsProvider.overrideWith((_) => settings),
         accountsProvider.overrideWith((_) => store),
         dbProvider.overrideWith((_) => db),
-        contactsProvider.overrideWith((_) => ContactsService()),
+        contactsProvider.overrideWith((_) => _Contacts()),
         sipProvider.overrideWith((_) => SipService(store: store, settings: settings, db: db)),
       ],
       child: EasyLocalization(
@@ -256,4 +265,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nothing matches'), findsOneWidget);
   });
+}
+
+class _Contacts extends ContactsService {
+  @override
+  String nameFor(String number) => number == '214' ? 'Sara Adel' : '';
 }

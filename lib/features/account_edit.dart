@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../core/accounts.dart';
+import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../desktop/platform.dart';
@@ -128,12 +129,13 @@ class AccountDraft extends ChangeNotifier {
   ({String user, String host, int port}) get address {
     final u = user.text.trim().replaceFirst(RegExp(r'^sips?:', caseSensitive: false), '');
     final at = u.lastIndexOf('@');
-    final name = at < 0 ? u : u.substring(0, at);
+    final name = dialDigits(at < 0 ? u : u.substring(0, at));
     final hp = SipAccountConfig.splitHostPort(at < 0 ? domain.text.trim() : u.substring(at + 1));
     if (hp == null) return (user: name, host: domain.text.trim(), port: -1);
     if (hp.port > 0) return (user: name, host: hp.host, port: hp.port);
-    final v = port.text.trim();
+    final v = latinDigits(port.text.trim());
     final n = v.isEmpty ? 0 : int.tryParse(v) ?? -1;
+    if (n == 0 && v.isNotEmpty) return (user: name, host: hp.host, port: -1);
     return (user: name, host: hp.host, port: n >= 0 && n <= 65535 ? n : -1);
   }
 
@@ -157,7 +159,7 @@ class AccountDraft extends ChangeNotifier {
       user: u,
       domain: d,
       port: p > 0 ? p : 0,
-      serverUrl: wsUrl.text.trim(),
+      serverUrl: _web(c.transport) ? wsUrl.text.trim() : '',
       authUser: authUser.text.trim(),
       displayName: display.text.trim(),
       outboundProxy: proxy.text.trim(),
@@ -228,7 +230,8 @@ class _AccountEditScreenState extends ConsumerState<AccountEditScreen> {
     if (c.user.isEmpty || c.domain.isEmpty) return 'needUserServer'.tr();
     if (_d.address.port < 0) return 'portInvalid'.tr();
     final web = c.transport == 'ws' || c.transport == 'wss';
-    if (web && !RegExp(r'^wss?://', caseSensitive: false).hasMatch(c.serverUrl)) return 'webLinkNeeded'.tr();
+    if (web && !SipAccountConfig.validWebLink(c.transport, c.serverUrl)) return 'webLinkNeeded'.tr();
+    if (!c.validConnection) return 'invalidQr'.tr();
     return null;
   }
 
@@ -281,12 +284,15 @@ class _AccountEditScreenState extends ConsumerState<AccountEditScreen> {
       }
     }
     if (!mounted) return;
-    _saved = true;
     // PBX type and status codes belong to the saved account (Status codes
     // edits it directly): the draft's copy may be stale, and an import resets it.
     final store = ref.read(accountsProvider);
     final saved = store.byId(_id);
-    await store.save(saved == null ? c : c.copyWith(pbx: saved.pbx, codes: saved.codes));
+    _saved = await store.save(saved == null ? c : c.copyWith(pbx: saved.pbx, codes: saved.codes));
+    if (!_saved) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+      return;
+    }
     // Ask once, at the moment it makes sense: calls need the mic, and ringing
     // in the background needs notifications. A computer does not ask.
     if (!isDesktop) await [Permission.microphone, Permission.notification].request();
@@ -320,11 +326,16 @@ class _AccountEditScreenState extends ConsumerState<AccountEditScreen> {
   }
 
   Future<void> _import() async {
-    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
-    final path = r?.files.single.path;
-    if (path == null || !mounted) return;
-    final text = await File(path).readAsString(encoding: utf8);
-    if (mounted) _fillFrom(text);
+    try {
+      final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
+      final path = r?.files.single.path;
+      if (path == null || !mounted) return;
+      if (await File(path).length() > 1024 * 1024) throw const FormatException();
+      final text = await File(path).readAsString(encoding: utf8);
+      if (mounted) _fillFrom(text);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('invalidQr'.tr())));
+    }
   }
 
   Future<void> _paste() async {
@@ -344,6 +355,18 @@ class _AccountEditScreenState extends ConsumerState<AccountEditScreen> {
   /// Show the account as a provisioning QR, to set up another phone.
   Future<void> _shareQr() async {
     final t = context.t;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('shareAccount'.tr()),
+        content: Text('shareAccountWarn'.tr()),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr())),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('share'.tr())),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
     final data = _d.build(_id).toProvisioning();
     await showDialog<void>(
       context: context,
@@ -383,8 +406,11 @@ class _AccountEditScreenState extends ConsumerState<AccountEditScreen> {
       ),
     );
     if (ok == true) {
-      _saved = true;
-      await ref.read(accountsProvider).remove(_id);
+      _saved = await ref.read(accountsProvider).remove(_id);
+      if (!_saved) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+        return;
+      }
       if (mounted) Navigator.pop(context);
     }
   }
@@ -729,7 +755,7 @@ class _SectionPage extends StatelessWidget {
         onChanged: (v) => draft.set((x) => x.copyWith(mediaEnc: v)),
         options: [
           ('none', 'enc_none'.tr(), 'encNoneSub'.tr()),
-          ('sdes', 'SDES-SRTP', 'encSdesSub'.tr()),
+          if (a.transport != 'ws') ('sdes', 'SDES-SRTP', 'encSdesSub'.tr()),
           ('dtls', 'DTLS-SRTP', 'encDtlsSub'.tr()),
         ],
       ),

@@ -61,7 +61,7 @@ struct EngineConfig {
   var regExpires: Int { i("regExpires", 300) }
   var keepaliveSec: Int { i("keepaliveSec", 30) }
   var debugLogging: Bool { b("debugLogging", false) }
-  var traceSip: Bool { b("traceSip", true) }
+  var traceSip: Bool { b("traceSip", false) }
   var iceServers: [ICEServer] {
     (raw["iceServers"] as? [[String: Any]] ?? []).compactMap { o in
       let url = (o["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
@@ -117,22 +117,28 @@ struct EngineConfig {
     // Calendar: Sunday 1 … Saturday 7; Dart: Monday 1 … Sunday 7.
     let weekday = (c.weekday ?? 1) == 1 ? 7 : (c.weekday ?? 1) - 1
     let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-    let inHours = m >= mins(officeStart) && m < mins(officeEnd)
-    return officeDays.contains(weekday) && inHours ? status : "dnd"
+    let start = mins(officeStart), end = mins(officeEnd)
+    let day = start > end && m < end ? ((weekday + 5) % 7) + 1 : weekday
+    let inHours = start > end ? (m >= start || m < end) : (m >= start && m < end)
+    return officeDays.contains(day) && inHours ? status : "dnd"
   }
 
   private static let defaultsKey = "medut.engine.config"
 
+  private static let vault = EngineVault(account: "config")
+
   static func load() -> EngineConfig {
-    guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+    let old = UserDefaults.standard.data(forKey: defaultsKey)
+    guard let data = (try? vault.read()) ?? old,
           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return EngineConfig() }
+    if old != nil { try? save(raw) }
     return EngineConfig(raw)
   }
 
-  static func save(_ raw: [String: Any]) {
-    if let data = try? JSONSerialization.data(withJSONObject: raw) {
-      UserDefaults.standard.set(data, forKey: defaultsKey)
-    }
+  static func save(_ raw: [String: Any]) throws {
+    let data = try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])
+    if try vault.read() != data { try vault.write(data) }
+    UserDefaults.standard.removeObject(forKey: defaultsKey)
   }
 }
 
@@ -245,19 +251,65 @@ struct AccountCfg {
 
 /// The accounts, kept by native so a VoIP push can register them with no
 /// Flutter UI: one Keychain item (the SIP and TURN passwords are in it).
+private struct EngineVault {
+  let account: String
+
+  private var query: [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword,
+     kSecAttrService as String: "com.medut.app.accounts",
+     kSecAttrAccount as String: account]
+  }
+
+  func read() throws -> Data? {
+    var q = query
+    q[kSecReturnData as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitOne
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = out as? Data else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    return data
+  }
+
+  func write(_ data: Data) throws {
+    let attrs: [String: Any] = [kSecValueData as String: data,
+                                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+    if status == errSecItemNotFound {
+      var add = query
+      add.merge(attrs) { $1 }
+      status = SecItemAdd(add as CFDictionary, nil)
+    }
+    guard status == errSecSuccess, try read() == data else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+  }
+}
+
 final class AccountRepository {
-  private let service = "com.medut.app.accounts"
+  private let vault = EngineVault(account: "accounts")
   private var cache: [AccountCfg]?
 
   func all() -> [AccountCfg] {
     if let c = cache { return c }
-    let list = read()
+    guard let list = try? readPersisted() else { return [] }
     cache = list
     return list
   }
 
-  func replace(_ list: [AccountCfg]) {
-    write(list.map { $0.json })
+  func readPersisted() throws -> [AccountCfg] {
+    guard let data = try vault.read() else { return [] }
+    guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    return list.map(AccountCfg.init(json:))
+  }
+
+  func replace(_ list: [AccountCfg]) throws {
+    _ = try readPersisted()
+    try vault.write(JSONSerialization.data(withJSONObject: list.map { $0.json }))
     cache = list
   }
 
@@ -266,33 +318,6 @@ final class AccountRepository {
   func defaultAccount() -> AccountCfg? {
     let enabled = all().filter { $0.enabled }
     return enabled.first { $0.isDefault } ?? enabled.first
-  }
-
-  private var query: [String: Any] {
-    [kSecClass as String: kSecClassGenericPassword,
-     kSecAttrService as String: service,
-     kSecAttrAccount as String: "accounts"]
-  }
-
-  private func read() -> [AccountCfg] {
-    var q = query
-    q[kSecReturnData as String] = true
-    q[kSecMatchLimit as String] = kSecMatchLimitOne
-    var out: CFTypeRef?
-    guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data,
-          let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-    return list.map(AccountCfg.init(json:))
-  }
-
-  private func write(_ list: [[String: Any]]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: list) else { return }
-    let attrs: [String: Any] = [kSecValueData as String: data,
-                                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-    if SecItemUpdate(query as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
-      var add = query
-      add.merge(attrs) { $1 }
-      SecItemAdd(add as CFDictionary, nil)
-    }
   }
 }
 
@@ -636,6 +661,11 @@ enum Numbers {
 
   static func uriFor(_ input: String, domain: String, port: Int, plusReplace: String, dialPrefix: String) -> String {
     var s = replacing(input.trimmingCharacters(in: .whitespaces), "^sips?:")
+    let user = String(s.prefix { $0 != "@" })
+    let digits = foldDigits(user)
+    if digits.range(of: #"^[+0-9*#().\s-]+$"#, options: .regularExpression) != nil {
+      s = digits + s.dropFirst(user.count)
+    }
     if s.contains("@") { return s }
     s = replacing(s, "[\\s\\-().]")
     if s.hasPrefix("+") && !plusReplace.isEmpty { s = plusReplace + s.dropFirst() }
@@ -699,8 +729,9 @@ enum Numbers {
 
   /// The same number however it is written: the last nine digits.
   static func sameNumber(_ a: String, _ b: String) -> Bool {
+    if a.contains("@") || b.contains("@") { return a == b }
     func tail(_ n: String) -> String {
-      let d = n.filter { $0.isNumber }
+      let d = foldDigits(n).filter { $0.isNumber }
       return d.count > 9 ? String(d.suffix(9)) : d
     }
     let x = tail(a)
@@ -903,8 +934,8 @@ enum EngineLog {
   private static let redactions: [(NSRegularExpression, String)] = [
     // A quoted value to its closing quote, commas and spaces too; a bare one
     // to a space, ; or >. pn-prid is the phone's push token, in every REGISTER.
-    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*""#, "$1$2\"***\""),
-    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)"#, "$1$2***"),
+    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*""#, "$1$2\"***\""),
+    (#"(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)"#, "$1$2***"),
     (#"(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]{8,}"#, "$1 ***"),
     (#"(response|nonce|cnonce|opaque)="([^"]*)""#, "$1=\"***\""),
     (#"eyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]+"#, "<jwt>"),

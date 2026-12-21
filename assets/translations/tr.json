@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 gün",
     "other": "{} gün"
-  }
+  },
+  "cancelled": "İptal edildi",
+  "recordingFailed": "Kayıt kaydedilemedi",
+  "holdFailed": "Bekletme değiştirilemedi",
+  "storageError": "Güvenli depolama kullanılamıyor. Kilidi açıp tekrar deneyin.",
+  "messageFailed": "Mesaj gönderilemedi",
+  "enterprise": "Kuruluş",
+  "confirmProvision": "Bağlantı şifresiz veya doğrulanmamış olabilir. Hedefi kontrol edin.",
+  "globalHotkeys": "Genel kısayollar",
+  "hotkeysBusy": "Kısayol kullanımda",
+  "hangup": "Kapat",
+  "queue_unknown": "Kuyruk · bilinmiyor",
+  "queue_pending": "Kuyruk · bekliyor",
+  "queue_failed": "İstek başarısız",
+  "queue_joined": "Kuyruk · bağlı",
+  "queue_left": "Kuyruk · çevrimdışı",
+  "logDetails": "Kayıtları, numaraları, sunucuları ve mesajları ekle"
 }

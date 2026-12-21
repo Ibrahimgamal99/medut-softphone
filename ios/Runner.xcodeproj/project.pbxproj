@@ -23,6 +23,9 @@
 		51DFF629F4C68CC5047F350D /* CallViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E141D17AFE60F99E63FE21B6 /* CallViewController.swift */; };
 		5E15A699CF2B2C0A8F31B4A9 /* medut_classic.wav in Resources */ = {isa = PBXBuildFile; fileRef = 3AF1BCC7654802EA6EC464A9 /* medut_classic.wav */; };
 		311C4568BEF50122D9141E4E /* medut_soft.wav in Resources */ = {isa = PBXBuildFile; fileRef = ADB1F784FCE05682CEBCAEA9 /* medut_soft.wav */; };
+		73A7A83E59CDC4A1B2345602 /* EnginePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73A7A83E59CDC4A1B2345601 /* EnginePolicy.swift */; };
+		73A7A83E59CDC4A1B2345612 /* RecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73A7A83E59CDC4A1B2345611 /* RecordingSession.swift */; };
+		73A7A83E59CDC4A1B2345622 /* engine_scenarios.tsv in Resources */ = {isa = PBXBuildFile; fileRef = 73A7A83E59CDC4A1B2345621 /* engine_scenarios.tsv */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +76,9 @@
 		E141D17AFE60F99E63FE21B6 /* CallViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallViewController.swift; sourceTree = "<group>"; };
 		3AF1BCC7654802EA6EC464A9 /* medut_classic.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = medut_classic.wav; sourceTree = "<group>"; };
 		ADB1F784FCE05682CEBCAEA9 /* medut_soft.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = medut_soft.wav; sourceTree = "<group>"; };
+		73A7A83E59CDC4A1B2345601 /* EnginePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnginePolicy.swift"; sourceTree = "<group>"; };
+		73A7A83E59CDC4A1B2345611 /* RecordingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RecordingSession.swift"; sourceTree = "<group>"; };
+		73A7A83E59CDC4A1B2345621 /* engine_scenarios.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../test/fixtures/engine_scenarios.tsv"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,6 +96,7 @@
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
+				73A7A83E59CDC4A1B2345621 /* engine_scenarios.tsv */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 			);
 			path = RunnerTests;
@@ -140,6 +147,8 @@
 				ADB1F784FCE05682CEBCAEA9 /* medut_soft.wav */,
 				3AF1BCC7654802EA6EC464A9 /* medut_classic.wav */,
 				E141D17AFE60F99E63FE21B6 /* CallViewController.swift */,
+				73A7A83E59CDC4A1B2345601 /* EnginePolicy.swift */,
+				73A7A83E59CDC4A1B2345611 /* RecordingSession.swift */,
 				3D8D7F2A044C3E33F6041646 /* PhoneEngine.swift */,
 				B2C3D4E5F6A7B8C9D0E1F2A3 /* EngineSupport.swift */,
 				D4E5F6A7B8C9D0E1F2A3B4C5 /* ringback.wav */,
@@ -239,6 +248,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				73A7A83E59CDC4A1B2345622 /* engine_scenarios.tsv in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -309,6 +319,8 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				51DFF629F4C68CC5047F350D /* CallViewController.swift in Sources */,
+				73A7A83E59CDC4A1B2345602 /* EnginePolicy.swift in Sources */,
+				73A7A83E59CDC4A1B2345612 /* RecordingSession.swift in Sources */,
 				43104A57BC66EB204BE1C9D1 /* PhoneEngine.swift in Sources */,
 				A1E2C3D4E5F6A7B8C9D0E1F2 /* EngineSupport.swift in Sources */,
 				2FA03605DD5D2D5B9D5F7834 /* MedutBridge.swift in Sources */,

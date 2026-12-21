@@ -89,14 +89,26 @@ final class MedutBridge {
       flush()
     case "state":
       result(engine.state())
-    case "getAccounts":
-      result(engine.repo.all().map { $0.json })
-    case "setAccounts":
-      engine.setAccounts((args["accounts"] as? [[String: Any]] ?? []).map(AccountCfg.init(json:)))
+    case "callerLabel":
+      engine.callerLabel(id: args["id"] as? String ?? "", account: args["accountId"] as? String ?? "",
+                         number: args["number"] as? String ?? "", label: args["label"] as? String ?? "")
       result(nil)
-    case "setConfig":
-      engine.setConfig(args)
-      result(nil)
+    case "getAccounts", "setAccounts", "setConfig":
+      do {
+        switch call.method {
+        case "getAccounts":
+          result(try engine.repo.readPersisted().map { $0.json })
+        case "setAccounts":
+          guard let list = args["accounts"] as? [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+          try engine.setAccounts(list.map(AccountCfg.init(json:)))
+          result(nil)
+        default:
+          try engine.setConfig(args)
+          result(nil)
+        }
+      } catch {
+        result(FlutterError(code: "storage", message: "Secure storage unavailable", details: nil))
+      }
     case "tryRegister":
       let account = AccountCfg(json: args["account"] as? [String: Any] ?? [:])
       engine.tryRegister(account, timeoutMs: (args["timeoutMs"] as? NSNumber)?.intValue ?? 8000) { result($0) }

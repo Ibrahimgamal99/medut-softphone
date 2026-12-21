@@ -93,6 +93,7 @@ jobs:
       - name: Build the app
         run: |
           flutter pub get
+          flutter test
           flutter build windows --release --dart-define=MEDUT_VERSION=${{ steps.meta.outputs.version }}
           if (-not (Test-Path build\windows\x64\runner\Release\medut.dll)) { throw "medut.dll is not in the bundle" }
 

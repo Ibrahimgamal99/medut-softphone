@@ -42,14 +42,17 @@ final class ActiveCall {
   let incoming: Bool
   var number: String
   var name: String
+  var crmLabel = ""
   var phase: Phase
   let createdAt = Date()
   var answeredAt: Date?
   var muted = false
   /// The speaker silenced for this call (receive muted), the microphone untouched.
   var speakerMuted = false
-  var recording = false
-  var recordingPath = ""
+  var peer = ""
+  let recorder = RecordingSession()
+  var recording: Bool { recorder.active }
+  var recordingPath: String { recorder.path }
   var userDeclined = false
   var remoteRinging = false
   var stats: MediaStats?
@@ -70,13 +73,15 @@ final class ActiveCall {
   var autoAnswer: DispatchWorkItem?
   /// On the consult call of an attended transfer: the held call to hand over.
   weak var transferOf: ActiveCall?
+  weak var heldForSetup: ActiveCall?
   /// On a call placed to follow the other side's transfer: the old leg.
   weak var replaces: ActiveCall?
-  var transferring = false
+  let transfer = TransferAttempt()
+  var transferring: Bool { transfer.waiting }
   var backstop: DispatchWorkItem?
-  var semiTried = false
   /// A status feature code: kept out of the history.
   var featureCode = false
+  var codeKey = ""
 
   var title: String { name.isEmpty ? number : name }
 
@@ -115,14 +120,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private var route = "earpiece"
   private var pushToken: String?
   private var pushProvider: PushProvider = .none
-  private var codeQueue: [(String, String, String)] = []
+  private var codeQueue: [(String, String, String, Date)] = []
   private weak var codeCall: ActiveCall?
   private var probeWaiters: [String: () -> Void] = [:]
   private var subscription: MedutSubscription?
-  /// Pushes whose CallKit call waits for its INVITE, oldest first: the SDK
-  /// gives each INVITE to the oldest, and one that times out is a missed call
-  /// with the caller its push named.
-  private var pendingPushes: [(at: Date, uri: String?, name: String?, aor: String?, callId: String?)] = []
+  // The SDK owns CallKit. Our history associates pushes with dialogs independently.
+  private var pendingPushes: [PendingPush] = []
   private var registry: PKPushRegistry?
   private var statusTimer: Timer?
   private var names: [String: String] = [:]
@@ -314,16 +317,15 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     EngineLog.conn("push \(kind): call_id=\(callId ?? "-") aor=\(aor ?? "-") caller=\(uri ?? "-")")
     prunePushes()
     if kind == "cancel" {
-      // The caller gave up before the INVITE reached us: the ring it names is
-      // a missed call. A Call-ID no ring has left was answered for already
-      // (its INVITE came): another caller's ring is not this one. Without a
-      // Call-ID, the oldest.
-      let i = callId != nil ? pendingPushes.firstIndex(where: { $0.callId == callId }) : (pendingPushes.isEmpty ? nil : 0)
+      let i = PendingPush.match(in: pendingPushes, callId: callId, aor: aor, uri: uri)
       if let i = i { recordMissedPush(pendingPushes.remove(at: i), reason: "cancelled") }
     } else if kind == "call", callId == nil || !pendingPushes.contains(where: { $0.callId == callId }) {
       // The same call pushed twice (a retry) is one ring.
-      let p = (at: Date(), uri: uri, name: field("caller_name"), aor: aor, callId: callId)
+      let p = PendingPush(uri: uri, name: field("caller_name"), aor: aor, callId: callId)
       pendingPushes.append(p)
+      // The SDK timeout callback has no dialog ID. A deadline per push is
+      // unambiguous even when other pushes arrive or disappear meanwhile.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.prunePushes() }
       armPushDeadline(p.at)
     }
     // Reports a CallKit call at once (iOS requires it), then the INVITE binds to it.
@@ -334,20 +336,21 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   /// unanswered): a missed call, as on Android.
   private func pushCallTimedOut() {
     prunePushes()
-    guard !pendingPushes.isEmpty else { return }
-    recordMissedPush(pendingPushes.removeFirst(), reason: "no INVITE")
+    // More than one pending ring: wait for their individual deadlines.
+    if pendingPushes.count == 1 { recordMissedPush(pendingPushes.removeLast(), reason: "no INVITE") }
   }
 
-  private func recordMissedPush(_ p: (at: Date, uri: String?, name: String?, aor: String?, callId: String?), reason: String) {
+  private func recordMissedPush(_ p: PendingPush, reason: String) {
     guard let rt = runtimeForPush(p.aor) else { return }
-    let number = Numbers.userPart(p.uri ?? "")
+    let peer = EnginePolicy.peer(p.uri ?? "")
+    let number = Numbers.userPart(peer)
     let contact = nameFor(number)
     let shown = (p.name ?? "").trimmingCharacters(in: .whitespaces)
     let name = !contact.isEmpty ? contact : (shown == number ? "" : shown)
     history.insert("calls", [
       "account_id": rt.cfg.id, "account_name": rt.cfg.label, "number": number, "name": name,
       "direction": "incoming", "result": "missed", "started_at": Int(p.at.timeIntervalSince1970 * 1000),
-      "duration": 0, "end_reason": reason,
+      "duration": 0, "end_reason": reason, "remote_uri": peer,
     ])
     MedutBridge.shared.toDart("historyChanged")
     notifyMissed(!name.isEmpty ? name : !number.isEmpty ? number : config.label("incomingCall", "Incoming call"))
@@ -355,14 +358,21 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private func prunePushes() {
     let now = Date()
-    pendingPushes.removeAll { now.timeIntervalSince($0.at) > 30 }
+    let expired = pendingPushes.filter { now.timeIntervalSince($0.at) >= 30 }
+    pendingPushes.removeAll { now.timeIntervalSince($0.at) >= 30 }
+    for p in expired { recordMissedPush(p, reason: "no INVITE") }
   }
 
   /// The account a push is for: the one whose user its AOR names (servers
   /// often write their own address for the domain), else the default one.
   private func runtimeForPush(_ aor: String?) -> AccountRuntime? {
     let live = runtimes.values.filter { $0.account != nil && !$0.probe }
-    if let aor = aor, let rt = live.first(where: { $0.cfg.user == Numbers.userPart(aor) }) { return rt }
+    if let aor = aor {
+      let target = EnginePolicy.peer(aor)
+      if let rt = live.first(where: { EnginePolicy.peer($0.cfg.aor) == target }) { return rt }
+      let similar = live.filter { $0.cfg.user == Numbers.userPart(target) }
+      return similar.count == 1 ? similar[0] : nil
+    }
     let def = repo.defaultAccount()
     return live.first { $0.cfg.id == def?.id } ?? live.first
   }
@@ -384,9 +394,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   // MARK: Settings and accounts from Flutter
 
-  func setConfig(_ raw: [String: Any]) {
+  func setConfig(_ raw: [String: Any]) throws {
     let ringtoneBefore = config.ringtone
-    EngineConfig.save(raw)
+    try EngineConfig.save(raw)
     config = EngineConfig(raw)
     // A new ringtone rings from the next call on.
     if sdkUp && config.ringtone != ringtoneBefore { MedutCallKit.shared.update(options: callKitOptions()) }
@@ -397,11 +407,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     push()
   }
 
-  func setAccounts(_ list: [AccountCfg]) {
-    repo.replace(list)
+  func setAccounts(_ list: [AccountCfg]) throws {
+    try repo.replace(list)
     scheduleApply()
   }
 
+  private var deferredAccounts = Set<String>()
   private var applyWork: DispatchWorkItem?
 
   private func scheduleApply() {
@@ -420,8 +431,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     }
     let wanted = Dictionary(repo.all().filter { $0.enabled }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     for (id, rt) in runtimes where rt.probe && wanted[id] != nil { rt.probe = false }
-    for (id, rt) in runtimes where wanted[id] == nil && !rt.probe && !calls.contains(where: { $0.runtime.cfg.id == id }) {
-      destroy(id)
+    for (id, rt) in runtimes where wanted[id] == nil && !rt.probe {
+      if calls.contains(where: { $0.runtime.cfg.id == id }) { deferredAccounts.insert(id) }
+      else { destroy(id) }
     }
     for c in wanted.values {
       if let rt = runtimes[c.id], rt.signature == c.signature(config, pushProvider: providerName) {
@@ -443,13 +455,21 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   private func recreate(_ c: AccountCfg) {
-    if calls.contains(where: { $0.runtime.cfg.id == c.id }) { return } // never under a live call
+    if calls.contains(where: { $0.runtime.cfg.id == c.id }) {
+      deferredAccounts.insert(c.id)
+      return
+    }
     let wasProbe = runtimes[c.id]?.probe ?? false
     destroy(c.id)
     guard sdkUp else { return }
     let rt = AccountRuntime(c, c.signature(config, pushProvider: providerName))
     rt.probe = wasProbe
     runtimes[c.id] = rt
+    if c.mediaEnc == "sdes" && !["tls", "wss"].contains(c.transport) {
+      rt.status = "failed"
+      rt.error = "SDES requires TLS or WSS"
+      return
+    }
     do {
       let acct = try Medut.shared.createAccount(c.toSDK(config, pushProvider: pushProvider, pushToken: pushToken))
       rt.account = acct
@@ -653,6 +673,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case .transferFailed(let t): onTransferFailed(t)
     case .network(let n):
       EngineLog.conn("network \(n.stage)\(n.localAddress.isEmpty ? "" : " \(n.localAddress)")")
+      if n.stage == .down { dropCodes() }
       // Online or not: the banner over the app.
       if n.stage == .down || n.stage == .up { pushState() }
       guard let c = n.call, let ac = find(c) else { return }
@@ -714,6 +735,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     default: break
     }
     // Each refresh reports "registered" again: publish and subscribe only on arrival.
+    if ["failed", "off", "reconnecting"].contains(rt.status) { dropCodes(rt.cfg.id) }
     if rt.status == "registered" && was != "registered" {
       publishStatus(rt)
       syncSubscriptions()
@@ -724,11 +746,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private func onMessage(_ m: MessageEvent) {
     guard let rt = runtime(of: m.account) else { return }
-    let peer = Numbers.userPart(m.fromURI)
+    let peer = EnginePolicy.peer(m.fromURI)
     history.addMessage(accountId: rt.cfg.id, peer: peer, body: m.body, outgoing: false)
     if !foreground {
-      let who = nameFor(peer)
-      notify(id: "medut.msg.\(peer)", title: who.isEmpty ? peer : who, body: m.body)
+      let who = nameFor(Numbers.userPart(peer))
+      let route = "chat:\(rt.cfg.id):\(peer)"
+      notify(id: route, title: who.isEmpty ? peer : who, body: m.body, info: ["route": route])
     }
     MedutBridge.shared.toDart("historyChanged")
   }
@@ -766,21 +789,36 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   func queueCodes(_ codes: [[String: Any]]) {
     for c in codes {
       guard let id = c["accountId"] as? String, let code = c["code"] as? String else { continue }
-      codeQueue.append((id, c["key"] as? String ?? "", code))
+      codeQueue.append((id, c["key"] as? String ?? "", code, Date()))
     }
     publishStatus()
     dialNextCode()
   }
 
+  private func dropCodes(_ line: String? = nil) {
+    for (id, key, _, _) in codeQueue where line == nil || line == id { queueResult(id, key, "failed") }
+    codeQueue.removeAll { line == nil || $0.0 == line }
+    if let call = codeCall, line == nil || call.runtime.cfg.id == line {
+      queueResult(call.runtime.cfg.id, call.codeKey, "unknown")
+    }
+  }
+
+  private func queueResult(_ id: String, _ key: String, _ status: String) {
+    MedutBridge.shared.toDart("queueResult", ["accountId": id, "key": key, "status": status])
+  }
+
   private func dialNextCode() {
     guard codeCall == nil, !codeQueue.isEmpty, calls.isEmpty else { return }
-    let (id, key, code) = codeQueue.removeFirst()
-    EngineLog.conn("status code: \(key) \(code)")
-    guard let ac = dial(code, accountId: id, name: config.label("code_\(key)", key)) else {
+    let (id, key, code, queuedAt) = codeQueue.removeFirst()
+    let connected = Date().timeIntervalSince(queuedAt) < 90 && runtimes[id]?.status == "registered" && Medut.shared.network.isUp
+    guard connected, let ac = dial(code, accountId: id, name: config.label("code_\(key)", key)) else {
+      queueResult(id, key, EnginePolicy.queueStatus(connected, "rejected"))
       dialNextCode()
       return
     }
+    queueResult(id, key, EnginePolicy.queueStatus(connected, "accepted"))
     ac.featureCode = true
+    ac.codeKey = key
     codeCall = ac
     // The PBX hangs up after its announcement; if it does not, we do.
     let w = DispatchWorkItem { [weak self, weak ac] in
@@ -848,7 +886,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private func refusalCode(_ call: Call, _ p: Policy) -> UInt16? {
     guard let acct = call.account, let owner = p.accounts[ObjectIdentifier(acct)] else { return 480 }
-    let number = Numbers.userPart(call.remoteURI)
+    let peer = EnginePolicy.peer(call.remoteURI)
+    let number = Numbers.userPart(peer)
     if p.config.blocked.contains(number) {
       DispatchQueue.main.async { EngineLog.conn("blocked call from \(number)") }
       return 603
@@ -864,7 +903,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
           let contact = self.nameFor(number)
           let name = !contact.isEmpty ? contact : (shown == number ? "" : shown)
           self.history.insert("calls", [
-            "account_id": owner.id, "account_name": owner.label, "number": number, "name": name,
+            "account_id": owner.id, "account_name": owner.label, "number": number, "name": name, "remote_uri": peer,
             "direction": "incoming", "result": "missed", "started_at": Int(Date().timeIntervalSince1970 * 1000), "duration": 0,
           ])
           MedutBridge.shared.toDart("historyChanged")
@@ -882,10 +921,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     policyLock.lock()
     let wasRefused = refused.remove(ObjectIdentifier(call)) != nil
     policyLock.unlock()
-    // The SDK gave this INVITE the oldest push's CallKit call (or turned it
-    // away in that call's place): that push is answered for.
     prunePushes()
-    if !pendingPushes.isEmpty { pendingPushes.removeFirst() }
+    let inviteId = try? call.info().callID
+    let aor = runtime(of: e.account ?? call.account)?.cfg.aor
+    if let index = PendingPush.match(in: pendingPushes, callId: inviteId, aor: aor, uri: e.fromURI) {
+      pendingPushes.remove(at: index)
+    }
     // Already turned away by the filter, before CallKit was told.
     if wasRefused { return }
     // No CallKit: the same rules, applied here.
@@ -897,11 +938,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       return
     }
     guard let rt = runtime(of: e.account ?? call.account) else { return }
-    let number = Numbers.userPart(e.fromURI)
+    let number = Numbers.userPart(EnginePolicy.peer(e.fromURI))
     let shown = (e.displayName ?? "").trimmingCharacters(in: .whitespaces)
     let contact = nameFor(number)
     let name = !contact.isEmpty ? contact : (shown == number ? "" : shown)
     let ac = ActiveCall(id: callId(of: call), call: call, runtime: rt, incoming: true, number: number, name: name, phase: .incoming)
+    ac.peer = EnginePolicy.peer(e.fromURI)
     calls.append(ac)
     showCallerName(ac)
     // A second call while talking is "call waiting": the live one stays in front.
@@ -933,6 +975,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       // Answered from CallKit's own screen (Hold & Accept, End & Accept):
       // the call on screen follows.
       if focused !== ac, focused?.phase != .active, ac.phase == .incoming { focused = ac }
+      ac.heldForSetup = nil
       let first = ac.answeredAt == nil
       ac.info = (try? ac.call.info()) ?? ac.info
       if first {
@@ -960,20 +1003,20 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func finish(_ ac: ActiveCall, failed: Bool, reason: String?, state: CallState) {
     ac.info = (try? ac.call.info()) ?? ac.info
     calls.removeAll { $0 === ac }
+    let lineId = ac.runtime.cfg.id
+    if !calls.contains(where: { $0.runtime.cfg.id == lineId }), deferredAccounts.remove(lineId) != nil { scheduleApply() }
     ac.autoAnswer?.cancel()
+    ac.transfer.cancel()
     ac.backstop?.cancel()
     if !calls.contains(where: { $0.phase == .outgoing }) { Ringback.stop() }
     if calls.isEmpty {
       routes = []
       route = "earpiece"
     }
-    if ac.recording {
-      ac.recording = false
-      Recordings.repairWav(ac.recordingPath)
-    }
+    if ac.recording { toggleRecord(ac, remoteEnd: true) }
     // The person we were consulting hung up, declined or never answered:
     // the caller waiting on hold comes back.
-    if let waiting = ac.transferOf, calls.contains(where: { $0 === waiting }), !waiting.transferring, waiting.phase == .held {
+    if let waiting = ac.transferOf ?? ac.heldForSetup, calls.contains(where: { $0 === waiting }), !waiting.transferring, waiting.phase == .held {
       resume(waiting)
     }
     if focused === ac || focused == nil { focused = calls.first }
@@ -982,15 +1025,14 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.dialNextCode() }
     }
     if ac.featureCode {
+      queueResult(lineId, ac.codeKey, EnginePolicy.queueStatus(true, failed ? "rejected" : "ended"))
       push()
       pushState()
       return
     }
     let answered = ac.answeredAt != nil
-    let result = ac.incoming
-      // Unanswered and ended here was declined; by the caller or the network, missed.
-      ? (answered ? "answered" : (ac.userDeclined || ac.endedLocally ? "declined" : "missed"))
-      : (failed && !answered ? "failed" : "answered")
+    let terminal = state == .cancelled ? "cancelled" : failed ? "failed" : "ended"
+    let result = EnginePolicy.outcome(ac.incoming, terminal, answered, ac.userDeclined || ac.endedLocally)
     // Figures only from ticks that measured something, the media path only
     // if audio ever arrived: a call that never connected keeps none.
     let q = ac.figures
@@ -1018,7 +1060,8 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     row["duration"] = ac.answeredAt.map { Int(now.timeIntervalSince($0)) } ?? 0
     row["encryption"] = m == nil ? "" : ac.crypto.isEmpty ? (cfg.mediaEnc == "none" ? "none" : cfg.mediaEnc) : ac.crypto
     row["call_id"] = (info?.callID).flatMap { $0.isEmpty ? nil : $0 } ?? ac.id
-    row["remote_uri"] = info?.peerURI ?? ""
+    let remote = info?.peerURI ?? ""
+    row["remote_uri"] = remote.contains("@") ? remote : ac.peer
     row["local_uri"] = info?.localURI ?? ""
     row["setup_ms"] = info.flatMap { $0.setupDurationMs > 0 ? Int($0.setupDurationMs) : nil }
     row["end_reason"] = reason?.isEmpty == false ? reason : "\(state)"
@@ -1111,7 +1154,9 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   func action(_ name: String, _ args: [String: Any] = [:]) {
-    let ac = byId(args["callId"] as? String) ?? focused
+    let id = args["callId"] as? String ?? ""
+    let ac = id.isEmpty ? focused : byId(id)
+    if !id.isEmpty && ac == nil { return }
     switch name {
     case "answer": if let ac = ac { answer(ac) }
     case "decline": if let ac = ac { decline(ac, code: 603) }
@@ -1138,24 +1183,39 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     case "acceptWaiting": acceptWaiting(endCurrent: args["endCurrent"] as? Bool ?? false)
     case "declineWaiting": if let w = waitingCall() { decline(w, code: 486) }
     case "completeTransfer": completeTransfer()
-    case "cancelTransfer": if let c = calls.first(where: { $0.transferOf != nil }) { hangup(c, why: "back to the caller") }
+    case "cancelTransfer":
+      if let c = calls.first(where: { $0.transferOf != nil }), let original = c.transferOf {
+        rollbackTransfer(original)
+        hangup(c, why: "back to the caller")
+      }
     case "transferBlind": if let t = args["target"] as? String { transferBlind(t) }
     case "transferWarm": if let t = args["target"] as? String { transferAttended(t) }
     case "addCall": if let n = args["number"] as? String { _ = dial(n, accountId: focused?.runtime.cfg.id, name: nil) }
-    case "message":
-      if let ac = ac { MedutBridge.shared.toDart("openRoute", ["route": "chat:\(ac.number)"]) }
+    case "reply", "message":
+      if let ac = ac {
+        if name == "reply" { decline(ac, code: 486) }
+        MedutBridge.shared.toDart("openRoute", ["route": "chat:\(ac.runtime.cfg.id):\(ac.peer.isEmpty ? ac.number : ac.peer)"])
+      }
     default: break
     }
   }
 
   func answer(_ ac: ActiveCall) {
     guard ac.phase == .incoming else { return }
-    for other in calls where other !== ac && other.phase == .active && !other.endedLocally { hold(other) }
-    focused = ac
+    let previous = calls.first { $0 !== ac && $0.phase == .active && !$0.endedLocally }
     // The microphone, if it was taken away since sign-in, is asked first.
     MicPermission.ensure { [weak self] _ in
       guard let self = self, self.calls.contains(where: { $0 === ac }), ac.phase == .incoming else { return }
-      try? ac.call.answer()
+      if let p = previous, self.calls.contains(where: { $0 === p }), p.phase == .active, !self.hold(p) { return }
+      do {
+        try ac.call.answer()
+        ac.heldForSetup = previous
+        self.focused = ac
+      } catch {
+        if let p = previous, self.calls.contains(where: { $0 === p }), p.phase == .held { self.resume(p) }
+        self.notice(self.config.label("callFailed", "Call failed"))
+      }
+      self.pushState()
       self.push()
     }
     push()
@@ -1189,10 +1249,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   func hangup(_ ac: ActiveCall, why: String = "hang-up button") {
     EngineLog.conn("hanging up \(ac.id): \(why)")
     ac.endedLocally = true
-    if ac.recording {
-      try? ac.call.stopRecording()
-      ac.recording = false
-    }
+    if ac.recording { toggleRecord(ac) }
     if ac.phase == .incoming { decline(ac, code: 603) } else { try? ac.call.hangup() }
   }
 
@@ -1204,19 +1261,28 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     pushState() // the floating call card shows it too
   }
 
-  private func hold(_ ac: ActiveCall) {
-    guard ac.phase == .active else { return }
-    try? ac.call.hold()
-    // Silent while held, even if the PBX refuses the hold.
+  @discardableResult
+  private func hold(_ ac: ActiveCall) -> Bool {
+    guard ac.phase == .active else { return false }
+    do { try ac.call.hold() } catch {
+      notice(config.label("holdFailed", "Could not change call hold"))
+      return false
+    }
     try? ac.call.setMuted(true)
     ac.phase = .held
     push()
     pushState()
+    return true
   }
 
   private func resume(_ ac: ActiveCall) {
-    for other in calls where other !== ac && other.phase == .active { hold(other) }
-    try? ac.call.resume()
+    let previous = calls.first { $0 !== ac && $0.phase == .active }
+    if let p = previous, !hold(p) { return }
+    do { try ac.call.resume() } catch {
+      if let p = previous, calls.contains(where: { $0 === p }) { resume(p) }
+      notice(config.label("holdFailed", "Could not change call hold"))
+      return
+    }
     try? ac.call.setMuted(ac.muted)
     ac.phase = .active
     focused = ac
@@ -1228,16 +1294,18 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     if let other = calls.first(where: { $0 !== focused && $0.phase != .incoming }) { resume(other) }
   }
 
-  private func toggleRecord(_ ac: ActiveCall) {
+  private func toggleRecord(_ ac: ActiveCall, remoteEnd: Bool = false) {
     if !ac.recording && config.recordingMode == "off" { return }
-    if ac.recording {
-      try? ac.call.stopRecording()
-      ac.recording = false
-    } else {
-      let dir = Recordings.dir(config)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      ac.recordingPath = dir.appendingPathComponent(Recordings.name(number: ac.number, name: ac.name)).path
-      ac.recording = (try? ac.call.startRecording(to: ac.recordingPath)) != nil
+    do {
+      if ac.recording {
+        if !remoteEnd { try ac.call.stopRecording() }
+        try ac.recorder.finish()
+      } else {
+        let file = Recordings.dir(config).appendingPathComponent(Recordings.name(number: ac.number, name: ac.name))
+        try ac.recorder.start(file) { try ac.call.startRecording(to: $0) }
+      }
+    } catch {
+      notice(config.label("recordingFailed", "Could not save the call recording"))
     }
     push()
   }
@@ -1353,12 +1421,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   private func accountFor(_ number: String, accountId: String?) -> AccountRuntime? {
-    if let id = accountId, let rt = runtimes[id], !rt.probe { return rt }
-    for r in config.dialRules where r.matches(number) {
-      if let rt = runtimes[r.accountId], !rt.probe { return rt }
-    }
-    guard let def = repo.defaultAccount() else { return nil }
-    return runtimes[def.id]
+    let enabled = repo.all().filter { $0.enabled && runtimes[$0.id]?.probe == false }.map { $0.id }
+    let rule = config.dialRules.first { $0.matches(number) && enabled.contains($0.accountId) }
+    guard let id = EnginePolicy.line(accountId, rule?.accountId ?? repo.defaultAccount()?.id, enabled) else { return nil }
+    return runtimes[id]
   }
 
   /// Places a call; an active call is put on hold first ("Add call").
@@ -1372,12 +1438,15 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       notice(config.label("twoCallsMax", "You can have two calls at once"))
       return nil
     }
-    for other in calls where other.phase == .active { hold(other) }
+    let previous = calls.first { $0.phase == .active }
+    if let previous = previous, !hold(previous) { return nil }
     do {
       let call = try acct.call(uriFor(rt.cfg, input))
       let number = Numbers.userPart(input)
       let ac = ActiveCall(id: callId(of: call), call: call, runtime: rt, incoming: false, number: number,
                           name: name ?? nameFor(number), phase: .outgoing)
+      ac.peer = EnginePolicy.peer(input)
+      ac.heldForSetup = previous
       calls.append(ac)
       focused = ac
       showCallerName(ac)
@@ -1386,29 +1455,44 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
       CallScreenPresenter.present()
       return ac
     } catch {
+      if let previous = previous, calls.contains(where: { $0 === previous }), previous.phase == .held { resume(previous) }
       notice("\(config.label("callFailed", "Couldn't place the call")): \(error)")
       return nil
     }
   }
 
   private func refer(_ ac: ActiveCall, _ target: String) {
-    ac.transferring = true
+    transfer(ac) { try ac.call.transfer(to: Numbers.referUri(uriFor(ac.runtime.cfg, target))) }
+  }
+
+  private func transfer(_ ac: ActiveCall, request: () throws -> Void) {
+    ac.backstop?.cancel()
+    ac.backstop = nil
+    let ticket: Int
     do {
-      try ac.call.transfer(to: Numbers.referUri(uriFor(ac.runtime.cfg, target)))
+      ticket = try ac.transfer.send(request)
     } catch {
+      rollbackTransfer(ac)
       notice("\(config.label("transferFailed", "Transfer failed")): \(error)")
+      return
     }
-    armBackstop(ac)
+    guard calls.contains(where: { $0 === ac }), ac.transfer.pending(ticket) else { return }
+    let w = DispatchWorkItem { [weak self, weak ac] in
+      if let ac = ac, ac.transfer.pending(ticket), self?.calls.contains(where: { $0 === ac }) == true {
+        self?.hangup(ac, why: "transfer not confirmed in time")
+      }
+    }
+    ac.backstop = w
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(TransferAttempt.timeoutMs), execute: w)
     push()
   }
 
-  private func armBackstop(_ ac: ActiveCall) {
+  private func rollbackTransfer(_ ac: ActiveCall) {
     ac.backstop?.cancel()
-    let w = DispatchWorkItem { [weak self, weak ac] in
-      if let ac = ac, ac.transferring, self?.calls.contains(where: { $0 === ac }) == true { self?.hangup(ac, why: "transfer not confirmed in time") }
-    }
-    ac.backstop = w
-    DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
+    ac.backstop = nil
+    ac.transfer.cancel()
+    if ac.phase == .held && !calls.contains(where: { $0.transferOf === ac }) { resume(ac) }
+    push()
   }
 
   func transferBlind(_ target: String) {
@@ -1425,18 +1509,12 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   private func completeTransfer() {
     guard let consult = calls.first(where: { $0.transferOf != nil }), let original = consult.transferOf else { return }
     if consult.phase == .outgoing || consult.phase == .incoming {
+      consult.heldForSetup = nil
       consult.transferOf = nil // its end must not take the caller off hold
       hangup(consult, why: "consulted party not answering; blind transfer instead")
-      refer(original, consult.number)
+      refer(original, consult.peer.isEmpty ? consult.number : consult.peer)
     } else {
-      original.transferring = true
-      do {
-        try original.call.attendedTransfer(to: consult.call)
-      } catch {
-        notice("\(config.label("transferFailed", "Transfer failed")): \(error)")
-      }
-      armBackstop(original)
-      push()
+      transfer(original) { try original.call.attendedTransfer(to: consult.call) }
     }
   }
 
@@ -1450,6 +1528,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     let number = Numbers.userPart(e.referToURI)
     let ac = ActiveCall(id: callId(of: next), call: next, runtime: old.runtime, incoming: false, number: number,
                         name: nameFor(number), phase: .outgoing)
+    ac.peer = EnginePolicy.peer(e.referToURI)
     ac.replaces = old
     calls.append(ac)
     focused = ac
@@ -1459,18 +1538,10 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   private func onTransferFailed(_ e: TransferFailedEvent) {
     if let c = e.call, let ac = find(c) {
-      ac.backstop?.cancel()
-      if let consult = calls.first(where: { $0.transferOf === ac }), !ac.semiTried {
-        // The PBX would not join the two calls: a plain transfer instead.
-        ac.semiTried = true
-        consult.transferOf = nil
-        hangup(consult, why: "attended transfer refused; plain transfer instead")
-        refer(ac, consult.number)
-        return
-      }
-      ac.transferring = false
-      if ac.phase == .held { resume(ac) }
-      push()
+      rollbackTransfer(ac)
+    } else {
+      let pending = calls.filter { $0.transferring }
+      if pending.count == 1 { rollbackTransfer(pending[0]) }
     }
     let why = e.reason ?? ""
     notice(config.label("transferFailed", "Transfer failed") + (why.isEmpty ? "" : ": \(why)"))
@@ -1478,12 +1549,13 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
 
   /// Null when sent, else why not.
   func sendMessage(_ peer: String, _ body: String, accountId: String?) -> String? {
-    guard let rt = accountFor(peer, accountId: accountId), let acct = rt.account else {
+    let address = EnginePolicy.peer(peer)
+    guard let rt = accountFor(address, accountId: accountId), let acct = rt.account else {
       return noAccountText()
     }
     do {
-      try acct.sendMessage(to: uriFor(rt.cfg, peer), body: body)
-      history.addMessage(accountId: rt.cfg.id, peer: Numbers.userPart(peer), body: body, outgoing: true)
+      try acct.sendMessage(to: uriFor(rt.cfg, address), body: body)
+      history.addMessage(accountId: rt.cfg.id, peer: address, body: body, outgoing: true)
       MedutBridge.shared.toDart("historyChanged")
       return nil
     } catch {
@@ -1514,7 +1586,15 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   private func notice(_ text: String) {
-    MedutBridge.shared.toDart("notice", ["text": text])
+    // The full-screen native call UI covers Flutter's SnackBar.
+    if let screen = CallScreenPresenter.current, screen.viewIfLoaded?.window != nil,
+       screen.presentedViewController == nil, !calls.isEmpty {
+      let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: config.label("close", "Close"), style: .default))
+      screen.present(alert, animated: true)
+    } else {
+      MedutBridge.shared.toDart("notice", ["text": text])
+    }
   }
 
   /// A pop-up notification; the same [id] replaces the previous one.
@@ -1558,6 +1638,14 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
   }
 
   // MARK: Snapshot for the call screen, state for Flutter
+
+  func callerLabel(id: String, account: String, number: String, label: String) {
+    guard let ac = calls.first(where: {
+      $0.incoming && $0.id == id && $0.runtime.cfg.id == account && $0.number == number
+    }) else { return }
+    ac.crmLabel = String(label.prefix(128))
+    push()
+  }
 
   private func push() {
     updatePolicy()
@@ -1656,6 +1744,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
     d["transfer"] = transfer
     d["phase"] = f.phase.rawValue
     d["callId"] = f.id
+    d["crm"] = f.crmLabel
     d["name"] = f.name
     d["number"] = f.number
     d["account"] = "\(cfg.label) · \(cfg.user)"
@@ -1713,7 +1802,7 @@ final class PhoneEngine: NSObject, PKPushRegistryDelegate {
          "mwiNew": rt.mwiNew, "mwiOld": rt.mwiOld, "mwiUrgent": rt.mwiUrgent, "probe": rt.probe]
       },
       "calls": calls.map { c -> [String: Any] in
-        ["id": c.id, "accountId": c.runtime.cfg.id, "number": c.number, "name": c.name, "phase": c.phase.rawValue,
+        ["id": c.id, "accountId": c.runtime.cfg.id, "number": c.number, "name": c.name, "incoming": c.incoming, "phase": c.phase.rawValue,
          "answeredAt": c.answeredAt.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0, "muted": c.muted]
       },
       "focused": focused?.id as Any,

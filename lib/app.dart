@@ -9,6 +9,7 @@ import 'core/theme.dart';
 import 'desktop/desktop_frame.dart';
 import 'desktop/desktop_shell.dart';
 import 'desktop/platform.dart';
+import 'enterprise/enterprise.dart';
 import 'features/shell.dart';
 import 'features/sign_in.dart';
 
@@ -60,11 +61,12 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
     sip.isRtl = () => rtl;
     if (changed) WidgetsBinding.instance.addPostFrameCallback((_) => sip.refreshNative());
 
+    final brand = ref.watch(enterpriseProvider).brand;
     return MaterialApp(
-      title: 'Medut',
+      title: brand.title,
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Tokens.light, language: language),
-      darkTheme: buildTheme(Tokens.darkTokens, language: language),
+      theme: buildTheme(brand.apply(Tokens.light), language: language),
+      darkTheme: buildTheme(brand.apply(Tokens.darkTokens), language: language),
       themeMode: switch (settings.themeMode) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
@@ -79,7 +81,7 @@ class _MedutPhoneAppState extends ConsumerState<MedutPhoneApp> with WidgetsBindi
         return isDesktop ? DesktopFrame(child: app) : app;
       },
       navigatorObservers: [if (isDesktop) DesktopFrame.pages],
-      home: const _Root(),
+      home: const EnterpriseUpdates(child: _Root()),
     );
   }
 }
@@ -122,6 +124,25 @@ class _Root extends ConsumerWidget {
   const _Root();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      ref.watch(accountsProvider).accounts.isEmpty ? const SignInScreen() : const HomeShell();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watch(accountsProvider);
+    final settings = ref.watch(settingsProvider);
+    if (store.readFailed || settings.serversUnavailable) {
+      return Scaffold(body: Center(child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('storageError'.tr()),
+          FilledButton(onPressed: () async {
+            if (settings.serversUnavailable) await settings.loadServers();
+            if (store.readFailed) await store.retryRead();
+            if (!store.readFailed && !settings.serversUnavailable && context.mounted) {
+              await ref.read(sipProvider).pushConfig();
+              await store.sync();
+            }
+          }, child: Text('retry'.tr())),
+        ]),
+      )));
+    }
+    return store.accounts.isEmpty ? const SignInScreen() : const HomeShell();
+  }
 }

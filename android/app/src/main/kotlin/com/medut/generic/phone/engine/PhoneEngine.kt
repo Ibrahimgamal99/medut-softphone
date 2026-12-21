@@ -94,6 +94,7 @@ class ActiveCall(
     val call: Call get() = sipCall ?: error("push ring $id has no INVITE yet")
 
     /** A push ring's key, for MedutTelecom.answerPushRing / declinePushRing. */
+    var crmLabel = ""
     var pushKey: String? = null
     var pushPayload: PushPayload? = null
 
@@ -110,8 +111,10 @@ class ActiveCall(
 
     /** The speaker silenced for this call (receive muted), the microphone untouched. */
     var speakerMuted = false
-    var recording = false
-    var recordingPath = ""
+    var peer = ""
+    val recorder = RecordingSession()
+    val recording get() = recorder.active
+    val recordingPath get() = recorder.path
     var userDeclined = false
     var remoteRinging = false
     var stats: MediaStats? = null
@@ -141,21 +144,18 @@ class ActiveCall(
 
     /** On the consult call of an attended transfer: the held call to hand over. */
     var transferOf: ActiveCall? = null
+    var heldForSetup: ActiveCall? = null
 
     /** On a call placed to follow the other side's transfer: the old leg. */
     var replaces: ActiveCall? = null
 
-    /** A REFER was sent for this call and has not failed yet. */
-    var transferring = false
-
-    /** Hangs our leg up if the PBX took the transfer but never ended it. */
+    val transfer = TransferAttempt()
+    val transferring get() = transfer.waiting
     var backstop: Runnable? = null
-
-    /** The join was refused and the plain transfer to the same person tried instead. */
-    var semiTried = false
 
     /** A status feature code (DND on, queue log-in…): kept out of the history. */
     var featureCode = false
+    var codeKey = ""
 
     /** The ringing screen and ringtone are up (Telecom asked, or no Telecom). */
     var ringShown = false
@@ -210,7 +210,8 @@ object PhoneEngine {
     private var pushParam: String? = null
 
     /** Feature codes waiting to be dialed: (account id, code key, code). */
-    private val codeQueue = ArrayDeque<Triple<String, String, String>>()
+    private data class Code(val id: String, val key: String, val code: String, val at: Long = SystemClock.elapsedRealtime())
+    private val codeQueue = ArrayDeque<Code>()
     private var codeCall: ActiveCall? = null
 
     /** Sign-in tries waiting for their registration to settle. */
@@ -457,6 +458,7 @@ object PhoneEngine {
         scheduleApply()
     }
 
+    private val deferredAccounts = mutableSetOf<String>()
     private val applyRunnable = Runnable { applyAccounts() }
 
     private fun scheduleApply() {
@@ -474,7 +476,9 @@ object PhoneEngine {
         for ((id, rt) in runtimes) if (rt.probe && wanted.containsKey(id)) rt.probe = false
         for (id in runtimes.keys.toList()) {
             val rt = runtimes[id] ?: continue
-            if (!wanted.containsKey(id) && !rt.probe && calls.none { it.runtime.cfg.id == id }) destroy(id)
+            if (!wanted.containsKey(id) && !rt.probe) {
+                if (calls.any { it.runtime.cfg.id == id }) deferredAccounts.add(id) else destroy(id)
+            }
         }
         for (c in wanted.values) {
             val rt = runtimes[c.id]
@@ -495,7 +499,10 @@ object PhoneEngine {
     }
 
     private fun recreate(c: AccountCfg) {
-        if (calls.any { it.runtime.cfg.id == c.id }) return // never under a live call
+        if (calls.any { it.runtime.cfg.id == c.id }) {
+            deferredAccounts.add(c.id)
+            return
+        }
         val wasProbe = runtimes[c.id]?.probe == true
         destroy(c.id)
         if (!sdkUp) return
@@ -503,6 +510,7 @@ object PhoneEngine {
         rt.probe = wasProbe
         runtimes[c.id] = rt
         try {
+            require(c.mediaEnc != "sdes" || c.transport in setOf("tls", "wss")) { "SDES requires TLS or WSS" }
             val acct = Medut.createAccount(c.toSdk(config, pushProvider, pushToken, pushParam))
             rt.account = acct
             for ((k, v) in c.headerPairs()) acct.addHeader(k, v)
@@ -717,6 +725,7 @@ object PhoneEngine {
             is MedutEvent.TransferFailed -> onTransferFailed(e)
             is MedutEvent.Network -> {
                 EngineLog.conn("network ${e.stage.name.lowercase(Locale.ROOT)}${if (e.localAddress.isNotEmpty()) " ${e.localAddress}" else ""}")
+                if (e.stage == NetworkStage.DOWN) dropCodes()
                 // Online or not: the banner over the app.
                 if (e.stage == NetworkStage.DOWN || e.stage == NetworkStage.UP) pushState()
                 val ac = e.call?.let(::find) ?: return
@@ -775,6 +784,7 @@ object PhoneEngine {
             }
         }
         // Each refresh reports "registered" again: publish and subscribe only on arrival.
+        if (rt.status in setOf("failed", "off", "reconnecting")) dropCodes(rt.cfg.id)
         if (rt.status == "registered" && was != "registered") {
             publishStatusFor(rt)
             syncSubscriptions()
@@ -786,11 +796,11 @@ object PhoneEngine {
 
     private fun onMessage(e: MedutEvent.Message) {
         val rt = runtimeOf(e.account) ?: return
-        val peer = userPart(e.fromUri)
+        val peer = EnginePolicy.peer(e.fromUri)
         history.addMessage(rt.cfg.id, peer, e.body, outgoing = false)
         if (!foreground) {
-            val who = nameFor(peer)
-            CallNotifications.showMessage(app, peer, who.ifEmpty { peer }, e.body)
+            val who = nameFor(userPart(peer))
+            CallNotifications.showMessage(app, rt.cfg.id, peer, who.ifEmpty { peer }, e.body)
         }
         NativeBridge.toDart("historyChanged")
     }
@@ -838,23 +848,38 @@ object PhoneEngine {
         for (c in codes) {
             val id = c["accountId"] as? String ?: continue
             val code = c["code"] as? String ?: continue
-            codeQueue.addLast(Triple(id, c["key"] as? String ?: "", code))
+            codeQueue.addLast(Code(id, c["key"] as? String ?: "", code))
         }
         publishStatus()
         dialNextCode()
     }
 
+    private fun dropCodes(line: String? = null) {
+        for ((id, key) in codeQueue) {
+            if (line == null || line == id) queueResult(id, key, "failed")
+        }
+        codeQueue.removeAll { line == null || it.id == line }
+        codeCall?.let { if (line == null || it.runtime.cfg.id == line) queueResult(it.runtime.cfg.id, it.codeKey, "unknown") }
+    }
+
+    private fun queueResult(id: String, key: String, status: String) {
+        NativeBridge.toDart("queueResult", mapOf("accountId" to id, "key" to key, "status" to status))
+    }
+
     /** Dials the next waiting feature code, once no call is up. */
     private fun dialNextCode() {
         if (codeCall != null || codeQueue.isEmpty() || calls.isNotEmpty()) return
-        val (id, key, code) = codeQueue.removeFirst()
-        EngineLog.conn("status code: $key $code")
-        val ac = dial(code, id, config.label("code_$key", key))
+        val (id, key, code, at) = codeQueue.removeFirst()
+        val fresh = SystemClock.elapsedRealtime() - at < 90_000
+        val connected = fresh && runtimes[id]?.status == "registered" && runCatching { Medut.network.isUp }.getOrDefault(false)
+        val ac = if (connected) dial(code, id, config.label("code_$key", key)) else null
+        queueResult(id, key, EnginePolicy.queueStatus(connected, if (ac == null) "rejected" else "accepted"))
         if (ac == null) {
             dialNextCode()
             return
         }
         ac.featureCode = true
+        ac.codeKey = key
         codeCall = ac
         // The PBX hangs up after its announcement; if it does not, we do.
         val backstop = Runnable { if (calls.contains(ac)) hangup(ac, "feature code still up after its announcement") }
@@ -906,7 +931,7 @@ object PhoneEngine {
 
     private fun refusalCode(call: Call, fromUri: String, displayName: String?): Int? {
         val rt = runtimeOf(call.account) ?: return 480
-        val number = userPart(fromUri)
+        val number = userPart(EnginePolicy.peer(fromUri))
         if (config.blocked.contains(number)) {
             EngineLog.conn("blocked call from $number")
             return 603
@@ -918,7 +943,7 @@ object PhoneEngine {
             if (!dndLetsThrough(number)) {
                 val shown = (displayName ?: "").trim()
                 val name = nameFor(number).ifEmpty { if (shown == number) "" else shown }
-                history.addCall(missedRow(rt, number, name))
+                history.addCall(missedRow(rt, number, name).apply { put("remote_uri", EnginePolicy.peer(fromUri)) })
                 NativeBridge.toDart("historyChanged")
                 // Turned away, but still a call you missed: say so.
                 notifyMissed(name.ifEmpty { number })
@@ -953,7 +978,7 @@ object PhoneEngine {
             }
         }
         val rt = runtimeOf(e.account ?: call.account) ?: return
-        val number = userPart(e.fromUri)
+        val number = userPart(EnginePolicy.peer(e.fromUri))
         val shown = (e.displayName ?: "").trim()
         val name = nameFor(number).ifEmpty { if (shown == number) "" else shown }
 
@@ -965,6 +990,7 @@ object PhoneEngine {
             ring.bind(call)
             ring.runtime = rt
             ring.number = number
+            ring.peer = EnginePolicy.peer(e.fromUri)
             ring.name = name.ifEmpty { ring.name }
             push()
             pushState()
@@ -973,6 +999,7 @@ object PhoneEngine {
         }
 
         val ac = ActiveCall(callIdOf(call), call, rt, true, number, name, Phase.INCOMING)
+        ac.peer = EnginePolicy.peer(e.fromUri)
         calls.add(ac)
         // A second call while talking is "call waiting": the live one stays in front.
         if (focused == null) focused = ac
@@ -1004,7 +1031,8 @@ object PhoneEngine {
      */
     private fun onPushRing(key: String, payload: PushPayload) {
         if (calls.any { it.pushKey == key }) return
-        val number = userPart(payload.callerUri ?: "")
+        val peer = EnginePolicy.peer(payload.callerUri ?: "")
+        val number = userPart(peer)
         val rt = runtimeForPush(payload)
         val refuse = rt == null || calls.size >= 2 ||
             (number.isNotEmpty() && config.blocked.contains(number)) ||
@@ -1019,6 +1047,7 @@ object PhoneEngine {
         val name = nameFor(number).ifEmpty { if (shown == number) "" else shown }
             .ifEmpty { if (number.isEmpty()) config.label("incomingCall", "Incoming call") else "" }
         val ac = ActiveCall(payload.callId ?: key, null, rt!!, true, number, name, Phase.INCOMING)
+        ac.peer = peer
         ac.pushKey = key
         ac.pushPayload = payload
         calls.add(ac)
@@ -1107,18 +1136,17 @@ object PhoneEngine {
      */
     fun pushRingOver(payload: PushPayload) {
         val cancel = payload.type == PushPayload.Type.CANCEL
-        for (ac in calls.toList()) {
-            val p = ac.pushPayload ?: continue
-            if (ac.sipCall != null) continue
-            if (cancel) {
-                if (payload.callId != null && p.callId != null && payload.callId != p.callId) continue
-            } else if (p !== payload) {
-                // A call push's wait ends only its own ring (the SDK hands the
-                // same payload through), not one a later push started.
-                continue
-            }
-            endRing(ac, if (cancel) "cancelled" else "no INVITE")
-        }
+        val ring = pushRings().singleOrNull { ac ->
+            val candidate = ac.pushPayload ?: return@singleOrNull false
+            if (!cancel) return@singleOrNull candidate === payload
+            val id = payload.callId
+            val aor = payload.aor
+            val caller = payload.callerUri
+            (id == null || id == candidate.callId) &&
+                (aor == null || EnginePolicy.peer(aor) == EnginePolicy.peer(candidate.aor.orEmpty())) &&
+                (caller == null || EnginePolicy.peer(caller) == ac.peer)
+        } ?: return
+        endRing(ring, if (cancel) "cancelled" else "no INVITE")
     }
 
     /** A push ring ends before its INVITE: declined here ([ActiveCall.userDeclined]), cancelled or timed out. */
@@ -1131,8 +1159,14 @@ object PhoneEngine {
         finish(ac, false, reason, dev.medut.CallState.CANCELLED)
     }
 
+    private fun applyAfterCall(ac: ActiveCall) {
+        val id = ac.runtime.cfg.id
+        if (calls.none { it.runtime.cfg.id == id } && deferredAccounts.remove(id)) scheduleApply()
+    }
+
     /** A push ring dropped without a history row: the call it announced was turned away. */
     private fun afterRingGone(ac: ActiveCall) {
+        applyAfterCall(ac)
         if (focused === ac) focused = calls.firstOrNull()
         push()
         pushState()
@@ -1180,6 +1214,7 @@ object PhoneEngine {
                 if (focused !== ac && focused?.phase != Phase.ACTIVE && ac.phase == Phase.INCOMING) focused = ac
                 val first = ac.answeredAt == 0L
                 ac.info = runCatching { ac.call.info() }.getOrNull() ?: ac.info
+                ac.heldForSetup = null
                 if (first) initCallRoute()
                 if (first) ac.answeredAt = System.currentTimeMillis()
                 ac.phase = Phase.ACTIVE
@@ -1204,8 +1239,10 @@ object PhoneEngine {
 
     private fun finish(ac: ActiveCall, failed: Boolean, reason: String?, state: dev.medut.CallState) {
         ac.info = runCatching { ac.call.info() }.getOrNull() ?: ac.info // last chance for the final SIP status
-        calls.remove(ac)
+        if (!calls.remove(ac)) return
+        applyAfterCall(ac)
         ac.autoAnswer?.let(main::removeCallbacks)
+        ac.transfer.cancel()
         ac.backstop?.let(main::removeCallbacks)
         if (calls.none { it.phase == Phase.OUTGOING }) Ringback.stop()
         if (calls.isEmpty()) {
@@ -1214,17 +1251,14 @@ object PhoneEngine {
         }
         // Ended by the other side while recording: the SDK has already closed
         // the file but left its WAV header saying "no audio".
-        if (ac.recording) {
-            ac.recording = false
-            Recordings.repairWav(ac.recordingPath)
-        }
+        if (ac.recording) toggleRecord(ac, remoteEnd = true)
         for (c in calls) {
             if (c.transferOf === ac) c.transferOf = null
             if (c.replaces === ac) c.replaces = null
         }
         // The person we were consulting hung up, declined or never answered:
         // the caller waiting on hold comes back rather than being left there.
-        val waiting = ac.transferOf
+        val waiting = ac.transferOf ?: ac.heldForSetup
         if (waiting != null && calls.contains(waiting) && !waiting.transferring && waiting.phase == Phase.HELD) resume(waiting)
         if (focused === ac) focused = calls.firstOrNull()
 
@@ -1232,19 +1266,14 @@ object PhoneEngine {
         // A feature code waiting for the line, or the next one in a row.
         if (calls.isEmpty() && codeQueue.isNotEmpty()) main.postDelayed({ dialNextCode() }, 800)
         if (ac.featureCode) {
+            queueResult(ac.runtime.cfg.id, ac.codeKey, EnginePolicy.queueStatus(true, if (failed) "rejected" else "ended"))
             push()
             pushState()
             return
         }
 
         val answered = ac.answeredAt > 0
-        val result = if (ac.incoming) {
-            // Unanswered and ended here (Decline in the app, on a headset or a
-            // watch) was declined; ended by the caller or the network, missed.
-            if (answered) "answered" else if (ac.userDeclined || ac.endedLocally) "declined" else "missed"
-        } else {
-            if (failed && !answered) "failed" else "answered"
-        }
+        val result = EnginePolicy.outcome(ac.incoming, state.name.lowercase(), answered, ac.userDeclined || ac.endedLocally)
         // Figures only from ticks that measured something, the media path only
         // if audio ever arrived: a call that never connected keeps none.
         val q = ac.figures
@@ -1285,7 +1314,7 @@ object PhoneEngine {
                 put("encryption", "")
             }
             put("call_id", info?.callId?.takeIf { it.isNotEmpty() } ?: ac.id)
-            put("remote_uri", info?.peerUri ?: "")
+            put("remote_uri", info?.peerUri?.takeIf { it.contains('@') } ?: ac.peer)
             put("local_uri", info?.localUri ?: "")
             info?.setupDurationMs?.takeIf { it > 0 }?.let { put("setup_ms", it) }
             put("end_reason", reason?.takeIf { it.isNotEmpty() } ?: state.name.lowercase(Locale.ROOT))
@@ -1331,7 +1360,8 @@ object PhoneEngine {
     // ── Actions from the call screen, notifications, Telecom and Flutter ───
 
     fun action(name: String, args: Map<String, Any?> = emptyMap()) {
-        val ac = byId(args["callId"] as? String) ?: focused
+        val id = args["callId"] as? String
+        val ac = if (id.isNullOrEmpty()) focused else (byId(id) ?: return)
         when (name) {
             "answer" -> ac?.let(::answer)
             "decline" -> ac?.let { decline(it, 603) }
@@ -1351,7 +1381,7 @@ object PhoneEngine {
                 if (id != null) selectRoute(id) else setRoute(args["route"] as? String ?: "earpiece")
             }
             "toggleSpeaker" -> toggleSpeaker()
-            "record" -> ac?.let(::toggleRecord)
+            "record" -> ac?.let { toggleRecord(it) }
             "dtmf" -> (args["digit"] as? String)?.firstOrNull()?.let { d -> ac?.let { runCatching { it.call.sendDtmf(d) } } }
             "swap" -> swap()
             "answerWaiting" -> acceptWaiting(endCurrent = false)
@@ -1364,23 +1394,33 @@ object PhoneEngine {
             "addCall" -> (args["number"] as? String)?.let { dial(it, focused?.runtime?.cfg?.id, null) }
             "reply", "message" -> ac?.let {
                 if (name == "reply") decline(it, 486)
-                MainActivity.open(app, "chat:${it.number}")
+                MainActivity.open(app, "chat:${it.runtime.cfg.id}:${it.peer.ifEmpty { it.number }}")
             }
         }
     }
 
     fun answer(ac: ActiveCall) {
         if (ac.phase != Phase.INCOMING) return
-        for (other in calls.toList()) if (other !== ac && other.phase == Phase.ACTIVE && !other.endedLocally) hold(other)
+        val previous = calls.firstOrNull { it !== ac && it.phase == Phase.ACTIVE && !it.endedLocally }
+        if (previous != null && !hold(previous)) return
+        ac.heldForSetup = previous
         focused = ac
         val key = ac.pushKey
         if (ac.sipCall == null && key != null) {
             // No INVITE yet: the SDK answers it the moment it arrives.
-            if (!MedutTelecom.answerPushRing(key)) return endRing(ac, "no INVITE")
+            if (!MedutTelecom.answerPushRing(key)) {
+                endRing(ac, "no INVITE")
+                return
+            }
             ac.answerPending = true
             ac.phase = Phase.OUTGOING
         } else {
-            runCatching { ac.call.answer() }.onFailure { Log.w(TAG, "answer: $it") }
+            runCatching { ac.call.answer() }.onFailure {
+                ac.heldForSetup = null
+                if (previous != null && previous in calls) resume(previous)
+                notice(config.label("callFailed", "Call failed"))
+                return
+            }
             // "Connecting…" until it is up, not the ringing screen (nor its ringtone).
             if (ac.phase == Phase.INCOMING) {
                 ac.answerPending = true
@@ -1405,7 +1445,9 @@ object PhoneEngine {
     private fun acceptWaiting(endCurrent: Boolean) {
         val w = waitingCall() ?: return
         EngineLog.conn("call waiting: ${if (endCurrent) "ending" else "holding"} the call and answering ${w.number}")
-        if (endCurrent) for (other in calls.toList()) if (other !== w) hangup(other, "end & answer")
+        if (endCurrent) {
+            for (other in calls.toList()) if (other !== w) hangup(other, "end & answer")
+        }
         answer(w)
     }
 
@@ -1445,10 +1487,7 @@ object PhoneEngine {
         ac.endedLocally = true
         // Close the recording while the call still exists: once it has ended
         // the SDK has freed it.
-        if (ac.recording) {
-            runCatching { ac.call.stopRecording() }
-            ac.recording = false
-        }
+        if (ac.recording) toggleRecord(ac)
         if (ac.phase == Phase.INCOMING || ac.sipCall == null) decline(ac) else runCatching { ac.call.hangup() }
     }
 
@@ -1460,19 +1499,27 @@ object PhoneEngine {
         pushState() // the floating call card shows it too
     }
 
-    private fun hold(ac: ActiveCall) {
-        if (ac.phase != Phase.ACTIVE) return
-        runCatching { ac.call.hold() }.onFailure { EngineLog.conn("hold failed (${it.message}): the call stays muted") }
-        // Silent while held, even if the PBX refuses the hold.
+    private fun hold(ac: ActiveCall): Boolean {
+        if (ac.phase != Phase.ACTIVE) return false
+        runCatching { ac.call.hold() }.onFailure {
+            notice(config.label("holdFailed", "Could not change call hold"))
+            return false
+        }
         runCatching { ac.call.setMuted(true) }
         ac.phase = Phase.HELD
         push()
         pushState()
+        return true
     }
 
     private fun resume(ac: ActiveCall) {
-        for (other in calls.toList()) if (other !== ac && other.phase == Phase.ACTIVE) hold(other)
-        runCatching { ac.call.resume() }
+        val previous = calls.firstOrNull { it !== ac && it.phase == Phase.ACTIVE }
+        if (previous != null && !hold(previous)) return
+        runCatching { ac.call.resume() }.onFailure {
+            if (previous != null && previous in calls) resume(previous)
+            notice(config.label("holdFailed", "Could not change call hold"))
+            return
+        }
         runCatching { ac.call.setMuted(ac.muted) }
         ac.phase = Phase.ACTIVE
         focused = ac
@@ -1484,16 +1531,18 @@ object PhoneEngine {
         calls.firstOrNull { it !== focused && it.phase != Phase.INCOMING }?.let(::resume)
     }
 
-    private fun toggleRecord(ac: ActiveCall) {
+    private fun toggleRecord(ac: ActiveCall, remoteEnd: Boolean = false) {
         if (!ac.recording && config.recordingMode == "off") return
-        if (ac.recording) {
-            runCatching { ac.call.stopRecording() }
-            ac.recording = false
-        } else {
-            val dir = Recordings.dir(app, config)
-            dir.mkdirs()
-            ac.recordingPath = java.io.File(dir, Recordings.name(ac.number, ac.name)).path
-            ac.recording = runCatching { ac.call.startRecording(ac.recordingPath) }.isSuccess
+        try {
+            if (ac.recording) {
+                if (!remoteEnd) ac.call.stopRecording()
+                ac.recorder.finish()
+            } else {
+                val base = java.io.File(Recordings.dir(app, config), Recordings.name(ac.number, ac.name))
+                ac.recorder.start(base) { ac.call.startRecording(it) }
+            }
+        } catch (_: Exception) {
+            notice(config.label("recordingFailed", "Could not save the call recording"))
         }
         push()
     }
@@ -1591,12 +1640,10 @@ object PhoneEngine {
     }
 
     private fun accountFor(number: String, accountId: String?): AccountRuntime? {
-        if (accountId != null) runtimes[accountId]?.takeIf { !it.probe }?.let { return it }
-        for (r in config.dialRules) {
-            if (r.matches(number)) runtimes[r.accountId]?.takeIf { !it.probe }?.let { return it }
-        }
-        val def = repo.defaultAccount() ?: return null
-        return runtimes[def.id]
+        val enabled = repo.all().filter { it.enabled && runtimes[it.id]?.probe == false }.map { it.id }
+        val rule = config.dialRules.firstOrNull { it.matches(number) && it.accountId in enabled }
+        val id = EnginePolicy.line(accountId, rule?.accountId ?: repo.defaultAccount()?.id, enabled) ?: return null
+        return runtimes[id]
     }
 
     /**
@@ -1660,11 +1707,14 @@ object PhoneEngine {
             notice(config.label("twoCallsMax", "You can have two calls at once"))
             return null
         }
-        for (other in calls.toList()) if (other.phase == Phase.ACTIVE) hold(other)
+        val previous = calls.firstOrNull { it.phase == Phase.ACTIVE }
+        if (previous != null && !hold(previous)) return null
         return try {
             val call = acct.call(uriFor(rt.cfg, input))
             val number = userPart(input)
             val ac = ActiveCall(callIdOf(call), call, rt, false, number, name ?: nameFor(number), Phase.OUTGOING)
+            ac.peer = EnginePolicy.peer(input)
+            ac.heldForSetup = previous
             calls.add(ac)
             focused = ac
             push()
@@ -1672,6 +1722,7 @@ object PhoneEngine {
             CallActivity.open(app)
             ac
         } catch (e: Exception) {
+            if (previous != null && previous in calls && previous.phase == Phase.HELD) resume(previous)
             notice("${config.label("callFailed", "Couldn't place the call")}: ${e.message}")
             null
         }
@@ -1683,18 +1734,34 @@ object PhoneEngine {
      * carries on. If neither happens, our leg is hung up after 20 s.
      */
     private fun refer(ac: ActiveCall, target: String) {
-        ac.transferring = true
-        runCatching { ac.call.transfer(referUri(ac.runtime.cfg, target)) }
-            .onFailure { notice("${config.label("transferFailed", "Transfer failed")}: ${it.message}") }
-        armBackstop(ac)
+        transfer(ac) { ac.call.transfer(referUri(ac.runtime.cfg, target)) }
+    }
+
+    private fun transfer(ac: ActiveCall, request: () -> Unit) {
+        ac.backstop?.let(main::removeCallbacks)
+        ac.backstop = null
+        val ticket = try {
+            ac.transfer.send(request)
+        } catch (e: Exception) {
+            rollbackTransfer(ac)
+            notice("${config.label("transferFailed", "Transfer failed")}: ${e.message}")
+            return
+        }
+        if (!calls.contains(ac) || !ac.transfer.pending(ticket)) return
+        val timer = Runnable {
+            if (calls.contains(ac) && ac.transfer.pending(ticket)) hangup(ac, "transfer not confirmed in time")
+        }
+        ac.backstop = timer
+        main.postDelayed(timer, TransferAttempt.TIMEOUT_MS)
         push()
     }
 
-    private fun armBackstop(ac: ActiveCall) {
+    private fun rollbackTransfer(ac: ActiveCall) {
         ac.backstop?.let(main::removeCallbacks)
-        val r = Runnable { if (calls.contains(ac) && ac.transferring) hangup(ac, "transfer not confirmed in time") }
-        ac.backstop = r
-        main.postDelayed(r, 20_000)
+        ac.backstop = null
+        ac.transfer.cancel()
+        if (ac.phase == Phase.HELD && calls.none { it.transferOf === ac }) resume(ac)
+        push()
     }
 
     /** Blind transfer: the caller goes straight to [target] and we leave. */
@@ -1721,21 +1788,21 @@ object PhoneEngine {
         val consult = calls.firstOrNull { it.transferOf != null } ?: return
         val original = consult.transferOf ?: return
         if (consult.phase == Phase.OUTGOING || consult.phase == Phase.INCOMING) {
+            consult.heldForSetup = null
             consult.transferOf = null // its end must not take the caller off hold
             hangup(consult, "consulted party not answering; blind transfer instead")
-            refer(original, consult.number)
+            refer(original, consult.peer.ifEmpty { consult.number })
         } else {
-            original.transferring = true
-            runCatching { original.call.attendedTransfer(consult.call) }
-                .onFailure { notice("${config.label("transferFailed", "Transfer failed")}: ${it.message}") }
-            armBackstop(original)
-            push()
+            transfer(original) { original.call.attendedTransfer(consult.call) }
         }
     }
 
     /** "Back to caller": ends the consult call; the caller comes off hold. */
     private fun cancelTransfer() {
-        calls.firstOrNull { it.transferOf != null }?.let(::hangup)
+        calls.firstOrNull { it.transferOf != null }?.let { consult ->
+            consult.transferOf?.let(::rollbackTransfer)
+            hangup(consult)
+        }
     }
 
     private fun onTransferRequest(e: MedutEvent.TransferRequest) {
@@ -1752,6 +1819,7 @@ object PhoneEngine {
         }
         val number = userPart(e.referToUri)
         val ac = ActiveCall(callIdOf(next), next, old.runtime, false, number, nameFor(number), Phase.OUTGOING)
+        ac.peer = EnginePolicy.peer(e.referToUri)
         ac.replaces = old
         calls.add(ac)
         focused = ac
@@ -1760,33 +1828,19 @@ object PhoneEngine {
     }
 
     private fun onTransferFailed(e: MedutEvent.TransferFailed) {
-        val ac = e.call?.let(::find)
-        if (ac != null) {
-            ac.backstop?.let(main::removeCallbacks)
-            val consult = calls.firstOrNull { it.transferOf === ac }
-            if (consult != null && !ac.semiTried) {
-                // The PBX would not join the two calls: send the caller to the
-                // same person as a plain transfer instead.
-                ac.semiTried = true
-                consult.transferOf = null
-                hangup(consult, "attended transfer refused; plain transfer instead")
-                refer(ac, consult.number)
-                return
-            }
-            ac.transferring = false
-            if (ac.phase == Phase.HELD) resume(ac)
-            push()
-        }
+        val ac = e.call?.let(::find) ?: calls.singleOrNull { it.transferring }
+        if (ac != null) rollbackTransfer(ac)
         val why = e.reason.orEmpty()
         notice(config.label("transferFailed", "Transfer failed") + if (why.isEmpty()) "" else ": $why")
     }
 
     fun sendMessage(peer: String, body: String, accountId: String?): String? {
-        val rt = accountFor(peer, accountId)
+        val address = EnginePolicy.peer(peer)
+        val rt = accountFor(address, accountId)
         val acct = rt?.account ?: return noAccountText()
         return try {
-            acct.sendMessage(uriFor(rt.cfg, peer), body)
-            history.addMessage(rt.cfg.id, userPart(peer), body, outgoing = true)
+            acct.sendMessage(uriFor(rt.cfg, address), body)
+            history.addMessage(rt.cfg.id, address, body, outgoing = true)
             NativeBridge.toDart("historyChanged")
             null
         } catch (e: Exception) {
@@ -1828,6 +1882,14 @@ object PhoneEngine {
     }
 
     // ── Snapshot for the call screen, state for Flutter ────────────────────
+
+    fun callerLabel(id: String, account: String, number: String, label: String) {
+        val ac = calls.firstOrNull {
+            it.incoming && it.id == id && it.runtime.cfg.id == account && it.number == number
+        } ?: return
+        ac.crmLabel = label.take(128)
+        push()
+    }
 
     private fun push() {
         syncWaiting()
@@ -1928,6 +1990,7 @@ object PhoneEngine {
             "phase" to f.phase.wire,
             "ring" to (f.phase == Phase.INCOMING && f.ringShown),
             "callId" to f.id,
+            "crm" to f.crmLabel,
             "name" to f.name,
             "number" to f.number,
             "account" to "${cfg.label} · ${cfg.user}",
@@ -2003,7 +2066,7 @@ object PhoneEngine {
         },
         "calls" to calls.map {
             mapOf("id" to it.id, "accountId" to it.runtime.cfg.id, "number" to it.number, "name" to it.name,
-                "phase" to it.phase.wire, "answeredAt" to it.answeredAt, "muted" to it.muted)
+                "incoming" to it.incoming, "phase" to it.phase.wire, "answeredAt" to it.answeredAt, "muted" to it.muted)
         },
         "focused" to focused?.id,
         "presence" to HashMap(presence),

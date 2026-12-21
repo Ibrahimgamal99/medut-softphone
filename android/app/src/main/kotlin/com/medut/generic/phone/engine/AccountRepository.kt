@@ -152,14 +152,18 @@ class AccountRepository(context: Context) {
     @Synchronized
     fun all(): List<AccountCfg> {
         cache?.let { return it }
-        val list = read()
+        val list = try { readPersisted() } catch (e: Exception) {
+            Log.e(TAG, "Secure account store unavailable")
+            return emptyList() // only headless engine reads, never cached
+        }
         cache = list
         return list
     }
 
     @Synchronized
     fun replace(list: List<AccountCfg>) {
-        write(JSONArray(list.map { it.json }))
+        readPersisted() // Never overwrite unreadable accounts.
+        saveEncrypted(file, JSONArray(list.map { it.json }).toString())
         cache = list
     }
 
@@ -171,25 +175,35 @@ class AccountRepository(context: Context) {
         return enabled.firstOrNull { it.isDefault } ?: enabled.firstOrNull()
     }
 
-    private fun read(): List<AccountCfg> {
-        if (!file.exists()) return emptyList()
-        return try {
-            val a = JSONArray(String(decrypt(file.readBytes()), Charsets.UTF_8))
-            (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::AccountCfg) }
-        } catch (e: Exception) {
-            Log.e(TAG, "accounts unreadable", e)
-            emptyList()
-        }
+    @Synchronized
+    fun readPersisted(): List<AccountCfg> {
+        val raw = readEncrypted(file) ?: return emptyList()
+        val a = JSONArray(raw)
+        return (0 until a.length()).map { AccountCfg(a.getJSONObject(it)) }
     }
 
-    private fun write(a: JSONArray) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.path + ".tmp")
-        tmp.writeBytes(encrypt(a.toString().toByteArray(Charsets.UTF_8)))
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            tmp.renameTo(file)
+    internal fun readEncrypted(target: File): String? {
+        val atomic = android.util.AtomicFile(target)
+        val blob = try { atomic.readFully() } catch (e: java.io.FileNotFoundException) {
+            if (target.exists()) throw e
+            return null
         }
+        return String(decrypt(blob), Charsets.UTF_8)
+    }
+
+    internal fun saveEncrypted(target: File, raw: String) {
+        val data = encrypt(raw.toByteArray(Charsets.UTF_8))
+        val atomic = android.util.AtomicFile(target)
+        val output = atomic.startWrite()
+        try {
+            output.write(data)
+            output.fd.sync()
+            atomic.finishWrite(output)
+        } catch (e: Exception) {
+            atomic.failWrite(output)
+            throw e
+        }
+        check(readEncrypted(target) == raw) { "Secure write verification failed" }
     }
 
     private fun key(): SecretKey {

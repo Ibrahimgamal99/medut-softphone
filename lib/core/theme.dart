@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// Design tokens: the app palette, in light and dark.
 @immutable
@@ -125,7 +124,7 @@ extension TokensX on BuildContext {
 
 /// IBM Plex Mono: numbers, and SIP / RTP details (URIs, codecs, MOS).
 TextStyle mono(BuildContext context, {double size = 11, Color? color, FontWeight? weight}) =>
-    GoogleFonts.ibmPlexMono(fontSize: size, color: color ?? context.t.text2, fontWeight: weight);
+    TextStyle(fontFamily: 'IBMPlexMono', fontSize: size, color: color ?? context.t.text2, fontWeight: weight);
 
 ThemeData buildTheme(Tokens tk, {required String language}) {
   final base = ThemeData(
@@ -158,8 +157,8 @@ ThemeData buildTheme(Tokens tk, {required String language}) {
   // IBM Plex Sans has no Arabic letters; Plex Sans Arabic covers Arabic and
   // Persian. Chinese uses the system font.
   final family = switch (language) {
-    'ar' || 'fa' => GoogleFonts.ibmPlexSansArabic().fontFamily,
-    _ => GoogleFonts.ibmPlexSans().fontFamily,
+    'ar' || 'fa' => 'IBMPlexSansArabic',
+    _ => 'IBMPlexSans',
   };
   return base.copyWith(
     textTheme: base.textTheme.apply(fontFamily: family, bodyColor: tk.text, displayColor: tk.text),

@@ -65,7 +65,12 @@ object NativeBridge {
                         flush()
                     }
                     "state" -> result.success(engine.state())
-                    "getAccounts" -> result.success(engine.repo.all().map { jsonToMap(it.json) })
+                    "callerLabel" -> {
+                        engine.callerLabel(call.argument<String>("id").orEmpty(), call.argument<String>("accountId").orEmpty(),
+                            call.argument<String>("number").orEmpty(), call.argument<String>("label").orEmpty())
+                        result.success(null)
+                    }
+                    "getAccounts" -> result.success(engine.repo.readPersisted().map { jsonToMap(it.json) })
                     "setAccounts" -> {
                         val list = (call.argument<List<Map<String, Any?>>>("accounts") ?: emptyList())
                             .map { AccountCfg(EngineConfig.fromMap(it)) }

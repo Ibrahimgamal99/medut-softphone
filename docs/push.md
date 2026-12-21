@@ -179,9 +179,11 @@ OpenSIPS configuration, including the cancel push.
 - **The push arrives.** *Settings → Diagnostics → Connection log* gets a line
   per push: `push call: call_id=… aor=… caller=…`, then the registration
   refresh and the INVITE.
-- **A quick Android test without a PBX.** Register, note the token from the
-  SIP log, swipe the app away, and post the FCM message above with an access
-  token from your service account:
+- **Android delivery test.** Register a test account and get its current
+  push binding from the registrar using authorized administrator access.
+  The app masks the token in diagnostics. Keep the binding private. Swipe
+  the app away and send the FCM message above from your test backend with
+  an access token from your service account.
 
   ```bash
   TOKEN=$(gcloud auth application-default print-access-token)   # or any OAuth client

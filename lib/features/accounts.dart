@@ -105,8 +105,15 @@ class _AccountCard extends ConsumerWidget {
               decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(6)),
               child: Text('default'.tr(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: t.accentText)),
             ),
-          Switch(value: cfg.enabled, onChanged: (v) => ref.read(accountsProvider).setEnabled(cfg.id, v)),
+          Switch(value: cfg.enabled, onChanged: (v) async {
+            if (!await ref.read(accountsProvider).setEnabled(cfg.id, v) && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+            }
+          }),
         ]),
+        if (cfg.enabled && cfg.code('queueLogin').isNotEmpty)
+          Text('queue_${ref.watch(sipProvider).queueState(cfg.id).name}'.tr(),
+              style: TextStyle(fontSize: 13, color: t.text2)),
         Text(cfg.enabled ? regText(rt) : 'regOff'.tr(),
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: status == RegStatus.off ? t.text2 : color)),
         const SizedBox(height: 4),
@@ -205,7 +212,10 @@ class _DialRulesCard extends ConsumerWidget {
 Future<void> renameAccount(BuildContext context, WidgetRef ref, SipAccountConfig cfg) async {
   final name = await showDialog<String>(context: context, builder: (_) => _RenameDialog(initial: cfg.label));
   if (name == null) return;
-  await ref.read(accountsProvider).save(cfg.copyWith(name: name.trim().isEmpty ? cfg.domain : name.trim()));
+  if (!await ref.read(accountsProvider).save(cfg.copyWith(name: name.trim().isEmpty ? cfg.domain : name.trim())) &&
+      context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+  }
 }
 
 class _RenameDialog extends StatefulWidget {

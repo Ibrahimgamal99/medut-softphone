@@ -128,8 +128,10 @@ icon is its first hieroglyph, the staff 𓌃, with two sound waves.
   calls to your extension ring, but you are out of the queues. Ready: in the
   queues too. Do not disturb: DND on and out of the queues. Each account
   picks its PBX (FreePBX / Issabel, FusionPBX / FreeSWITCH, 3CX or custom), and
-  changing status dials that PBX's feature codes (queue log-in / log-out,
-  DND on / off) only where the state changes.
+  a status change requests feature codes on registered accounts. The
+  Accounts page reports queue membership separately. A voice announcement
+  alone leaves membership unknown. Refresh it through the Organization
+  service before repeating a toggle such as *45.
 - Status rules: office hours, and who is let through on Do not disturb.
 - SIP has no directory, so extensions (2–6 digits) are learned from calls and
   from phone contacts saved with one, and can also be added by hand. Presence
@@ -139,8 +141,8 @@ icon is its first hieroglyph, the staff 𓌃, with two sound waves.
   extensions, contacts and history.
 
 **App**
-- Tabs: Calls, Contacts and Settings. A dial button on Calls and Contacts
-  opens the keypad.
+- The main tabs are Keypad, Calls, Contacts and Settings. Wide desktop
+  windows keep the keypad visible alongside the three other tabs.
 - Settings in sections. *Advanced call settings* covers the codec order,
   echo cancellation, noise suppression, automatic gain, the jitter buffer
   (auto / low delay / robust), extra STUN / TURN servers, relay-only,
@@ -149,8 +151,13 @@ icon is its first hieroglyph, the staff 𓌃, with two sound waves.
 - One codec order for every account: G.711 A-law, G.711 µ-law, then Opus by
   default. An account on a web link (WSS) offers Opus first, as WebRTC
   servers expect.
-- Light and dark themes, and English and Arabic with right-to-left layout on
-  every screen, native ones included.
+- Light and dark themes, nine languages, and right-to-left layout for
+  Arabic and Persian. Persian activity dates use the Jalali calendar.
+  IBM Plex fonts and their open font licenses ship with the application.
+- Optional Windows shortcuts under This computer answer with Ctrl+Alt+A
+  and hang up with Ctrl+Alt+H. Both require Medut to be running.
+- The Organization screen contains weekly reports, live extension status
+  and optional managed services. See [deployment](docs/deployment.md).
 
 ## Architecture
 

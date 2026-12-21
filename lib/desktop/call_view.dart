@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:medut/medut.dart' show AudioDevice;
 import 'package:window_manager/window_manager.dart';
 
+import '../enterprise/enterprise.dart';
 import '../core/bidi.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -344,6 +345,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
               const SizedBox(height: 2),
               NameText(s.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               if (s.name.isNotEmpty) Text(ltrNumbers(s.number), style: TextStyle(fontSize: 13, color: ink.text2)),
+              EnterpriseCallerInfo(number: s.number, accountId: s.s('accountId')),
             ]),
           ),
         ]),
@@ -460,6 +462,7 @@ class _DesktopCallViewState extends ConsumerState<DesktopCallView> {
             Text(ltrNumbers(s.title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             if (s.name.isNotEmpty) Text(ltrNumbers(s.number), style: TextStyle(fontSize: 16, color: ink.text2)),
+              EnterpriseCallerInfo(number: s.number, accountId: s.s('accountId')),
             const Spacer(),
             Row(children: [
               Expanded(child: _quick(ink, _l('busy', 'Busy'), () => _act('busy'))),

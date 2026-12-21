@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 dia",
     "other": "{} dias"
-  }
+  },
+  "cancelled": "Cancelada",
+  "recordingFailed": "Erro ao salvar gravação",
+  "holdFailed": "Erro ao alterar espera",
+  "storageError": "Armazenamento seguro indisponível. Desbloqueie e tente de novo.",
+  "messageFailed": "Mensagem não enviada",
+  "enterprise": "Organização",
+  "confirmProvision": "A conexão pode estar sem criptografia ou verificação. Confira o destino.",
+  "globalHotkeys": "Atalhos globais",
+  "hotkeysBusy": "Atalho em uso",
+  "hangup": "Desligar",
+  "queue_unknown": "Fila · desconhecida",
+  "queue_pending": "Fila · pendente",
+  "queue_failed": "Falha na solicitação",
+  "queue_joined": "Fila · conectado",
+  "queue_left": "Fila · desconectado",
+  "logDetails": "Incluir registros, números, servidores e mensagens"
 }

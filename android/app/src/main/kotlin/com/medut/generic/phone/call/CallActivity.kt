@@ -381,6 +381,8 @@ class CallActivity : Activity() {
         call.visibility = vis(!isIncoming && !keypadOpen)
         keypad.visibility = vis(!isIncoming && keypadOpen)
 
+        val unlocked = !(getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+        val crm = if (unlocked) s.raw["crm"] as? String ?: "" else ""
         val (avBg, avFg) = ink.avatarFor(s.title)
         if (isIncoming) {
             // An arrow, not words; screen readers still hear them.
@@ -391,8 +393,8 @@ class CallActivity : Activity() {
             inAvatar.text = initialsOf(s.title)
             inAvatar.background = rings(avBg)
             inAvatar.setTextColor(avFg)
-            inName.text = Numbers.ltrNumbers(s.title)
-            inNumber.text = if (s.name.isNotBlank()) Numbers.ltrNumbers(s.number) else ""
+            inName.text = Numbers.ltrNumbers(crm.ifEmpty { s.title })
+            inNumber.text = if (crm.isNotEmpty() || s.name.isNotBlank()) Numbers.ltrNumbers(s.number) else ""
             inBusy.text = s.label("busy", "Busy")
             inMessage.text = s.label("message", "Message")
             inDecline.text = s.label("decline", "Decline")
@@ -411,6 +413,7 @@ class CallActivity : Activity() {
         // number under a name until the call is answered.
         val line = when {
             s.phase == "outgoing" || s.phase == "held" || s.link != "ok" -> s.status
+            crm.isNotEmpty() -> "CRM · $crm"
             s.startedAt <= 0 && s.name.isNotBlank() -> s.number
             else -> ""
         }

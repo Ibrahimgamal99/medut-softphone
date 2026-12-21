@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 jour",
     "other": "{} jours"
-  }
+  },
+  "cancelled": "Annulé",
+  "recordingFailed": "Enregistrement impossible",
+  "holdFailed": "Échec de la mise en attente",
+  "storageError": "Stockage sécurisé indisponible. Déverrouillez puis réessayez.",
+  "messageFailed": "Message non envoyé",
+  "enterprise": "Organisation",
+  "confirmProvision": "Connexion potentiellement non chiffrée ou non vérifiée. Vérifiez la destination.",
+  "globalHotkeys": "Raccourcis globaux",
+  "hotkeysBusy": "Raccourci indisponible",
+  "hangup": "Raccrocher",
+  "queue_unknown": "File · inconnue",
+  "queue_pending": "File · en attente",
+  "queue_failed": "Échec de la demande",
+  "queue_joined": "File · connecté",
+  "queue_left": "File · déconnecté",
+  "logDetails": "Inclure journaux, numéros, serveurs et messages"
 }

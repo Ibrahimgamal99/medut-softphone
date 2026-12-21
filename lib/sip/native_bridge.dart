@@ -24,6 +24,9 @@ class NativeBridge {
   /// `historyChanged`, `notice`.
   void deliver(String method, [Object? args]) => _onCall(MethodCall(method, args));
 
+  final _queueResults = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get queueResults => _queueResults.stream;
+
   final _states = StreamController<Map<String, dynamic>>.broadcast();
   final _routes = StreamController<String>.broadcast();
   final _history = StreamController<void>.broadcast();
@@ -54,6 +57,8 @@ class NativeBridge {
 
   Future<dynamic> _onCall(MethodCall call) async {
     switch (call.method) {
+      case 'queueResult':
+        _queueResults.add(_map(call.arguments));
       case 'state':
         _states.add(_map(call.arguments));
       case 'openRoute':
@@ -93,28 +98,39 @@ class NativeBridge {
 
   /// The saved accounts, secrets included: null when native is not there (tests).
   Future<List<Map<String, dynamic>>?> getAccounts() async {
-    final r = await _invoke<List<Object?>>('getAccounts');
-    return r?.map(_map).toList();
+    final h = host;
+    try {
+      final r = h == null ? await _ch.invokeMethod<List<Object?>>('getAccounts')
+          : await h('getAccounts', null) as List<Object?>?;
+      if (h != null && r == null) throw StateError('Missing account list');
+      return r?.map(_map).toList();
+    } on MissingPluginException {
+      return null;
+    }
   }
 
-  /// Replaces every saved account; native re-registers what changed.
   Future<bool> setAccounts(List<Map<String, dynamic>> accounts) async {
     final h = host;
-    if (h != null) {
-      await h('setAccounts', {'accounts': accounts});
-      return true;
-    }
+    final args = {'accounts': accounts};
     try {
-      await _ch.invokeMethod<void>('setAccounts', {'accounts': accounts});
-      return true;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
+      return (h != null ? await h('setAccounts', args) : await _ch.invokeMethod<Object?>('setAccounts', args)) != false;
+    } catch (_) {
       return false;
     }
   }
 
-  Future<void> setConfig(Map<String, Object?> config) => _invoke('setConfig', config);
+  Future<void> setConfig(Map<String, Object?> config) async {
+    final h = host;
+    if (h != null) {
+      await h('setConfig', config);
+    } else {
+      try {
+        await _ch.invokeMethod<void>('setConfig', config);
+      } on MissingPluginException {
+        return;
+      }
+    }
+  }
 
   /// {status, sipCode, error}; null when native is not there.
   Future<Map<String, dynamic>?> tryRegister(Map<String, dynamic> account, int timeoutMs) async {
@@ -133,8 +149,14 @@ class NativeBridge {
       _invoke('dial', {'number': number, 'accountId': accountId, 'name': name});
 
   /// Null when sent, else why not.
-  Future<String?> sendMessage(String peer, String body, {String? accountId}) =>
-      _invoke<String>('sendMessage', {'peer': peer, 'body': body, 'accountId': accountId});
+  Future<String?> sendMessage(String peer, String body, {String? accountId}) async {
+    final h = host;
+    final args = {'peer': peer, 'body': body, 'accountId': accountId};
+    return h != null ? await h('sendMessage', args) as String? : await _ch.invokeMethod<String>('sendMessage', args);
+  }
+
+  Future<void> callerLabel(String id, String accountId, String number, String label) =>
+      _invoke('callerLabel', {'id': id, 'accountId': accountId, 'number': number, 'label': label});
 
   Future<void> queueCodes(List<Map<String, String>> codes) => _invoke('queueCodes', {'codes': codes});
   Future<void> setPresenceTargets(List<String> targets) => _invoke('setPresenceTargets', {'targets': targets});

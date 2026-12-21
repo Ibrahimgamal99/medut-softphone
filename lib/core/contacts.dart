@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../desktop/contact_import.dart';
 import '../desktop/platform.dart';
+import 'bidi.dart';
 
 class PhoneContact {
   const PhoneContact(this.name, this.numbers);
@@ -30,7 +31,8 @@ class ContactsService extends ChangeNotifier {
   bool permitted = false;
 
   static String normalize(String n) {
-    final digits = n.replaceAll(RegExp(r'[^\d+]'), '');
+    if (n.contains('@')) return n.trim();
+    final digits = latinDigits(n).replaceAll(RegExp(r'[^\d+]'), '');
     // Compare on the last 9 digits so +20 100… and 0100… match.
     return digits.length > 9 ? digits.substring(digits.length - 9) : digits;
   }

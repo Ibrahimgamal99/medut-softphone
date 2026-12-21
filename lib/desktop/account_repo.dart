@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/accounts.dart';
@@ -39,23 +38,20 @@ class DesktopAccountRepo {
     return enabled.firstWhere((a) => a.isDefault, orElse: () => enabled.first);
   }
 
+  Future<List<Map<String, Object?>>> readPersisted() async {
+    final raw = await _storage.read(key: _key);
+    if (raw == null) return [];
+    return [for (final e in jsonDecode(raw) as List) Map<String, Object?>.from(e as Map)];
+  }
+
   Future<void> load() async {
-    try {
-      final s = await _storage.read(key: _key);
-      if (s == null) return;
-      _list = [for (final e in jsonDecode(s) as List) Map<String, Object?>.from(e as Map)];
-    } catch (e) {
-      // No keyring (a bare window manager with no Secret Service): nothing saved.
-      debugPrint('desktop accounts unreadable: $e');
-    }
+    _list = await readPersisted();
   }
 
   Future<void> replace(List<Map<String, Object?>> list) async {
+    final value = jsonEncode(list);
+    await _storage.write(key: _key, value: value);
+    if (await _storage.read(key: _key) != value) throw StateError('Account write failed');
     _list = list;
-    try {
-      await _storage.write(key: _key, value: jsonEncode(list));
-    } catch (e) {
-      debugPrint('desktop accounts not saved: $e');
-    }
   }
 }

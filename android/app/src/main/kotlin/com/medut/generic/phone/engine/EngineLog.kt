@@ -138,11 +138,11 @@ object EngineLog {
      */
     private val redactions: List<Pair<Regex, (MatchResult) -> String>> = listOf(
         Regex(
-            """(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*"""",
+            """(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)"(?:[^"\\]|\\.)*"""",
             RegexOption.IGNORE_CASE,
         ) to { m -> "${m.groupValues[1]}${m.groupValues[2]}\"***\"" },
         Regex(
-            """(password|passwd|pwd|secret|token|credential|auth_pass|turnpass|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)""",
+            """(password|passwd|pwd|secret|token|credential|auth_pass|turn_pass|turnpass|pass|ice-pwd|apikey|api_key|pn-prid)("?\s*[:=]\s*)([^\s"';})>]+)""",
             RegexOption.IGNORE_CASE,
         ) to { m -> "${m.groupValues[1]}${m.groupValues[2]}***" },
         Regex("""(Bearer|Basic)\s+[A-Za-z0-9\-._~+/=]{8,}""", RegexOption.IGNORE_CASE) to { m -> "${m.groupValues[1]} ***" },

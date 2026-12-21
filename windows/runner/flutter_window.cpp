@@ -34,6 +34,27 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "medut/desktop",
       &flutter::StandardMethodCodec::GetInstance());
 
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() != "hotkeys") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* enable = std::get_if<bool>(call.arguments());
+        const HWND window = GetHandle();
+        ::UnregisterHotKey(window, 1);
+        ::UnregisterHotKey(window, 2);
+        constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        bool ok = true;
+        if (enable && *enable) {
+          ok = ::RegisterHotKey(window, 1, modifiers, 'A') &&
+               ::RegisterHotKey(window, 2, modifiers, 'H');
+          if (!ok) ::UnregisterHotKey(window, 1);
+        }
+        result->Success(flutter::EncodableValue(ok));
+      });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     // Started at login: stay in the tray until asked.
     if (!start_hidden_) this->Show();
@@ -48,6 +69,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  ::UnregisterHotKey(GetHandle(), 1);
+  ::UnregisterHotKey(GetHandle(), 2);
+  channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -70,6 +94,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_HOTKEY:
+      if (wparam == 1 || wparam == 2) {
+        OpenArgs({wparam == 1 ? "--answer" : "--hangup"});
+        return TRUE;
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

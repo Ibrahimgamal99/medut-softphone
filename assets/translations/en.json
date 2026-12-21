@@ -657,5 +657,21 @@
   "daysSince": {
     "one": "1 day",
     "other": "{} days"
-  }
+  },
+  "cancelled": "Cancelled",
+  "recordingFailed": "Could not save recording",
+  "holdFailed": "Could not change call hold",
+  "storageError": "Secure storage unavailable. Unlock the device and retry.",
+  "messageFailed": "Message could not be sent",
+  "enterprise": "Organization",
+  "confirmProvision": "This connection may be unencrypted or unverified. Check the destination before signing in.",
+  "globalHotkeys": "Global shortcuts",
+  "hotkeysBusy": "Shortcut already in use",
+  "hangup": "Hang up",
+  "queue_unknown": "Queue · unknown",
+  "queue_pending": "Queue · pending",
+  "queue_failed": "Queue request failed",
+  "queue_joined": "Queue · signed in",
+  "queue_left": "Queue · signed out",
+  "logDetails": "Include logs, numbers, servers and message content"
 }

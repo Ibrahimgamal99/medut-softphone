@@ -17,6 +17,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeDb extends ChangeNotifier implements LocalDb {
   @override
+  Future<HistoryPage> historyPage(HistoryQuery query, {HistoryCursor? after, int limit = 300}) async =>
+      const HistoryPage([], []);
+
+  @override
   Future<List<CallRecord>> calls({int limit = 300, DateTime? from, DateTime? to, bool oldestFirst = false}) async => const [];
 
   @override

@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io' show InternetAddress, InternetAddressType;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../sip/native_bridge.dart';
+import 'bidi.dart';
 
 /// Filled in when ICE is turned on and no STUN server is set.
 const kDefaultStun = 'stun:stun.l.google.com:19302';
@@ -261,48 +263,88 @@ class SipAccountConfig {
   /// bracketed IPv6 address keeps its colons. Null when what follows the
   /// colon is not a port (1–65535).
   static ({String host, int port})? splitHostPort(String s) {
-    final m = RegExp(r'^(\[[^\]]*\]|[^:]*):([^:]*)$').firstMatch(s);
-    if (m == null) return (host: s, port: 0);
-    final port = int.tryParse(m.group(2)!) ?? 0;
-    if (port < 1 || port > 65535) return null;
+    if (s.isEmpty || RegExp(r'[\s/@?#;\\\x00-\x1f]').hasMatch(s)) return null;
+    if (s.startsWith('[') || ':'.allMatches(s).length > 1) {
+      final v6 = RegExp(r'^\[([^\]]+)\](?::([0-9]+))?$').firstMatch(s);
+      final address = InternetAddress.tryParse(v6?.group(1) ?? s);
+      if (address?.type != InternetAddressType.IPv6) return null;
+      if (v6 == null) return (host: s, port: 0);
+    }
+    final m = RegExp(r'^(\[[^\]]+\]|[^:\[\]]+)(?::(\d+))?$').firstMatch(s);
+    if (m == null) return null;
+    final port = int.tryParse(m.group(2) ?? '0') ?? -1;
+    if (m.group(2) != null && (port < 1 || port > 65535)) return null;
     return (host: m.group(1)!, port: port);
   }
 
-  /// Reads a provisioning payload: a Medut-SDK account JSON (the same shape as
-  /// the SDK's `account.json`), or a SIP URI like
-  /// `sip:201:secret@pbx.example.com:5061;transport=tls`. Its `audio_codecs`
-  /// is ignored: the codec order is app-wide ([codecsFrom]).
+  static bool transportSpecified(String raw) {
+    try {
+      final text = raw.trim();
+      final j = text.startsWith('{') ? jsonDecode(text) as Map : {'uri': text};
+      return j.containsKey('transport') || (j['server_url'] as String? ?? '').isNotEmpty ||
+          RegExp(r'^sips:|;transport=', caseSensitive: false).hasMatch(j['uri'] as String);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool validWebLink(String transport, String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.scheme == transport && uri.hasAuthority && uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty && !uri.hasFragment && (!uri.hasPort || (uri.port > 0 && uri.port <= 65535));
+  }
+
+  bool get validConnection =>
+      const {'udp', 'tcp', 'tls', 'ws', 'wss'}.contains(transport) &&
+      (mediaEnc != 'sdes' || transport == 'tls' || transport == 'wss') &&
+      ((transport == 'ws' || transport == 'wss') ? validWebLink(transport, serverUrl) : serverUrl.isEmpty);
+
+  /// Account JSON and SIP URIs share validation, including bracketed IPv6.
   static SipAccountConfig? parseProvisioning(String raw) {
-    final text = raw.trim();
-    if (text.startsWith('{')) {
-      try {
-        final j = jsonDecode(text) as Map<String, dynamic>;
-        final uri = (j['uri'] as String? ?? '').replaceFirst(RegExp(r'^sips?:'), '');
-        final at = uri.lastIndexOf('@');
-        if (at <= 0) return null;
-        var host = uri.substring(at + 1);
-        var port = 0;
-        final colon = host.lastIndexOf(':');
-        if (colon > 0) {
-          port = int.tryParse(host.substring(colon + 1)) ?? 0;
-          host = host.substring(0, colon);
-        }
-        return SipAccountConfig(
+    try {
+      final text = raw.trim();
+      final json = text.startsWith('{');
+      final j = json ? jsonDecode(text) as Map<String, dynamic> : <String, dynamic>{'uri': text};
+      final source = j['uri'] as String;
+      final secure = source.toLowerCase().startsWith('sips:');
+      final prefix = RegExp(r'^sips?:', caseSensitive: false);
+      if (!json && !prefix.hasMatch(source)) return null;
+      final uri = source.replaceFirst(prefix, '');
+      final at = uri.indexOf('@');
+      if (at <= 0 || at != uri.lastIndexOf('@')) return null;
+      final auth = uri.substring(0, at);
+      final colon = auth.indexOf(':');
+      final user = decodeAddressPart(colon < 0 ? auth : auth.substring(0, colon));
+      if (user.isEmpty || RegExp(r'[\s@:\x00-\x1f]').hasMatch(user)) return null;
+      final parts = uri.substring(at + 1).split(';');
+      final hp = splitHostPort(parts.first);
+      if (hp == null) return null;
+      final host = hp.host.contains(':') && !hp.host.startsWith('[') ? '[${hp.host}]' : hp.host;
+      final url = (j['server_url'] as String? ?? '').trim();
+      final params = parts.skip(1).where((p) => p.toLowerCase().startsWith('transport='));
+      if (params.length > 1) return null;
+      final param = params.firstOrNull?.substring('transport='.length).toLowerCase();
+      final transport = (j['transport'] as String? ?? param ??
+          (url.isNotEmpty ? Uri.parse(url).scheme : secure ? 'tls' : 'udp')).toLowerCase();
+      if (param != null && param != transport) return null;
+      if (secure && !const {'tls', 'wss'}.contains(transport)) return null;
+      final config = SipAccountConfig(
           id: newId(),
           name: j['name'] as String? ?? j['display_name'] as String? ?? host,
-          user: uri.substring(0, at),
+          user: dialDigits(user),
           domain: host,
-          port: port,
-          password: j['password'] as String? ?? '',
-          transport: (j['transport'] as String? ?? 'udp').toLowerCase(),
-          serverUrl: j['server_url'] as String? ?? '',
+          port: hp.port,
+          password: j['password'] as String? ?? (colon < 0 ? '' : decodeAddressPart(auth.substring(colon + 1))),
+          transport: transport,
+          serverUrl: url,
           authUser: j['auth_user'] as String? ?? '',
           displayName: j['display_name'] as String? ?? '',
           outboundProxy: j['outbound_proxy'] as String? ?? '',
           mediaEnc: switch (j['media_enc'] as String? ?? 'none') {
             'dtls_srtp' || 'dtls' => 'dtls',
             'sdes' || 'srtp' => 'sdes',
-            _ => 'none',
+            'none' => 'none',
+            _ => throw const FormatException(),
           },
           ice: j['ice_enabled'] as bool? ?? false,
           stun: j['stun_server'] as String? ?? '',
@@ -311,23 +353,10 @@ class SipAccountConfig {
           turnPass: j['turn_pass'] as String? ?? '',
           verifyTls: j['verify_tls'] as bool? ?? true,
         );
-      } catch (_) {
-        return null;
-      }
+      return config.validConnection ? config : null;
+    } catch (_) {
+      return null;
     }
-    final m = RegExp(r'^sips?:([^:@]+)(?::([^@]*))?@([^:;]+)(?::(\d+))?(.*)$').firstMatch(text);
-    if (m == null) return null;
-    final params = m.group(5) ?? '';
-    final transport = RegExp(r'transport=(\w+)').firstMatch(params)?.group(1)?.toLowerCase() ?? 'udp';
-    return SipAccountConfig(
-      id: newId(),
-      name: m.group(3)!,
-      user: Uri.decodeComponent(m.group(1)!),
-      password: Uri.decodeComponent(m.group(2) ?? ''),
-      domain: m.group(3)!,
-      port: int.tryParse(m.group(4) ?? '') ?? 0,
-      transport: transport,
-    );
   }
 }
 
@@ -338,7 +367,8 @@ class SipAccountConfig {
 /// (preferences + secure storage). With no native side (tests) it keeps
 /// using that old store.
 class AccountStore extends ChangeNotifier {
-  AccountStore._(this._prefs);
+  AccountStore._(this._prefs, this._requireNative);
+  final bool _requireNative;
 
   static const _legacySecure = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -351,9 +381,9 @@ class AccountStore extends ChangeNotifier {
 
   List<SipAccountConfig> get accounts => List.unmodifiable(_accounts);
 
-  static Future<AccountStore> load() async {
-    final s = AccountStore._(await SharedPreferences.getInstance());
-    await s._read();
+  static Future<AccountStore> load({bool requireNative = false}) async {
+    final s = AccountStore._(await SharedPreferences.getInstance(), requireNative);
+    await s.retryRead();
     return s;
   }
 
@@ -367,19 +397,43 @@ class AccountStore extends ChangeNotifier {
         turnPass: j['turnPass'] as String? ?? '',
       );
 
+  bool readFailed = false;
+  bool _writing = false;
+
+  Future<void> retryRead() async {
+    try {
+      await _read();
+      readFailed = false;
+    } catch (_) {
+      readFailed = true;
+    }
+    notifyListeners();
+  }
+
   Future<void> _read() async {
     final native = await NativeBridge.instance.getAccounts();
     _native = native != null;
     if (native == null) {
+      if (_requireNative) throw StateError('Missing account repository');
       _accounts = await _readLegacy();
       return;
     }
-    if (native.isEmpty && _prefs.containsKey('accounts')) {
+    if (_prefs.containsKey('accounts')) {
       final legacy = await _readLegacy();
-      if (legacy.isEmpty || await NativeBridge.instance.setAccounts(legacy.map(withSecrets).toList())) {
-        await _clearLegacy(legacy);
+      if (native.isEmpty && legacy.isNotEmpty &&
+          !await NativeBridge.instance.setAccounts(legacy.map(withSecrets).toList())) {
+        throw StateError('Migration failed');
       }
-      _accounts = legacy;
+      final persisted = await NativeBridge.instance.getAccounts();
+      if (persisted == null) throw StateError('Missing account repository');
+      final actual = persisted.map(_fromNative).toList();
+      if (legacy.every((a) => actual.any((b) =>
+          jsonEncode(withSecrets(a)) == jsonEncode(withSecrets(b))))) {
+        await _clearLegacy(legacy);
+      } else if (native.isEmpty) {
+        throw StateError('Migration could not be verified');
+      }
+      _accounts = actual;
       return;
     }
     _accounts = native.map(_fromNative).toList();
@@ -401,29 +455,43 @@ class AccountStore extends ChangeNotifier {
   }
 
   Future<void> _clearLegacy(List<SipAccountConfig> moved) async {
+    if (!await _prefs.remove('accounts')) return;
     for (final a in moved) {
       await _legacySecure.delete(key: 'pw_${a.id}');
       await _legacySecure.delete(key: 'turn_${a.id}');
     }
-    await _prefs.remove('accounts');
   }
 
-  Future<void> _write() async {
-    if (_native) {
-      await sync();
-    } else {
-      for (final a in _accounts) {
-        await _legacySecure.write(key: 'pw_${a.id}', value: a.password);
-        await _legacySecure.write(key: 'turn_${a.id}', value: a.turnPass);
+  Future<bool> _write(List<SipAccountConfig> next) async {
+    if (readFailed || _writing) return false;
+    _writing = true;
+    try {
+      if (_native) {
+        if (!await NativeBridge.instance.setAccounts(next.map(withSecrets).toList())) return false;
+      } else {
+        for (final a in next) {
+          await _legacySecure.write(key: 'pw_${a.id}', value: a.password);
+          await _legacySecure.write(key: 'turn_${a.id}', value: a.turnPass);
+        }
+        if (!await _prefs.setString('accounts', jsonEncode(next.map((a) => a.toJson()).toList()))) return false;
+        for (final a in _accounts.where((prev) => !next.any((n) => n.id == prev.id))) {
+          await _legacySecure.delete(key: 'pw_${a.id}');
+          await _legacySecure.delete(key: 'turn_${a.id}');
+        }
       }
-      await _prefs.setString('accounts', jsonEncode(_accounts.map((a) => a.toJson()).toList()));
+      _accounts = next;
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _writing = false;
     }
-    notifyListeners();
   }
 
-  /// Hands native the saved list again; it re-registers what changed.
-  Future<void> sync() async {
-    if (_native) await NativeBridge.instance.setAccounts(_accounts.map(withSecrets).toList());
+  Future<bool> sync() async {
+    if (_writing || readFailed) return false;
+    return !_native || await NativeBridge.instance.setAccounts(_accounts.map(withSecrets).toList());
   }
 
   SipAccountConfig? byId(String id) {
@@ -444,7 +512,8 @@ class AccountStore extends ChangeNotifier {
   SipAccountConfig? get shownAccount =>
       defaultAccount ?? (_accounts.isEmpty ? null : _accounts.firstWhere((a) => a.isDefault, orElse: () => _accounts.first));
 
-  Future<void> save(SipAccountConfig a) async {
+  Future<bool> save(SipAccountConfig a) async {
+    if (!a.validConnection) return false;
     var list = [..._accounts];
     final i = list.indexWhere((x) => x.id == a.id);
     if (a.isDefault) list = list.map((x) => x.isDefault ? x.copyWith(isDefault: false) : x).toList();
@@ -453,24 +522,19 @@ class AccountStore extends ChangeNotifier {
     } else {
       list.add(list.isEmpty ? a.copyWith(isDefault: true) : a);
     }
-    _accounts = list;
-    await _write();
+    return _write(list);
   }
 
-  Future<void> remove(String id) async {
-    if (!_native) {
-      await _legacySecure.delete(key: 'pw_$id');
-      await _legacySecure.delete(key: 'turn_$id');
+  Future<bool> remove(String id) async {
+    var next = _accounts.where((a) => a.id != id).toList();
+    if (next.isNotEmpty && !next.any((a) => a.isDefault)) {
+      next = [next.first.copyWith(isDefault: true), ...next.skip(1)];
     }
-    _accounts = _accounts.where((a) => a.id != id).toList();
-    if (_accounts.isNotEmpty && !_accounts.any((a) => a.isDefault)) {
-      _accounts = [_accounts.first.copyWith(isDefault: true), ..._accounts.skip(1)];
-    }
-    await _write();
+    return _write(next);
   }
 
-  Future<void> setEnabled(String id, bool on) async {
+  Future<bool> setEnabled(String id, bool on) async {
     final a = byId(id);
-    if (a != null) await save(a.copyWith(enabled: on));
+    return a != null && await save(a.copyWith(enabled: on));
   }
 }

@@ -68,7 +68,7 @@ class EngineConfig(private val j: JSONObject) {
     val regExpires get() = i("regExpires", 300)
     val keepaliveSec get() = i("keepaliveSec", 30)
     val debugLogging get() = b("debugLogging", false)
-    val traceSip get() = b("traceSip", true)
+    val traceSip get() = b("traceSip", false)
 
     val iceServers: List<IceServer>
         get() {
@@ -146,9 +146,12 @@ class EngineConfig(private val j: JSONObject) {
             val p = hhmm.split(':')
             return (p.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (p.getOrNull(1)?.toIntOrNull() ?: 0)
         }
-        val inDay = officeDays.contains(now.dayOfWeek.value) // Monday 1 … Sunday 7, as in Dart
         val m = now.hour * 60 + now.minute
-        val inHours = m >= mins(officeStart) && m < mins(officeEnd)
+        val start = mins(officeStart)
+        val end = mins(officeEnd)
+        val day = if (start > end && m < end) now.minusDays(1) else now
+        val inDay = officeDays.contains(day.dayOfWeek.value)
+        val inHours = if (start > end) m >= start || m < end else m >= start && m < end
         return if (inDay && inHours) status else "dnd"
     }
 
@@ -158,13 +161,29 @@ class EngineConfig(private val j: JSONObject) {
         private const val PREFS = "medut_engine"
         private const val KEY = "config"
 
+        private fun file(context: Context) = java.io.File(context.filesDir, "engine/config.json.enc")
+
+        @Synchronized
         fun load(context: Context): EngineConfig {
-            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            return EngineConfig(runCatching { JSONObject(raw ?: "{}") }.getOrElse { JSONObject() })
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val legacy = prefs.getString(KEY, null)
+            return try {
+                val stored = AccountRepository(context).readEncrypted(file(context))
+                val json = JSONObject(stored ?: legacy ?: "{}")
+                if (legacy != null) save(context, json)
+                EngineConfig(json)
+            } catch (_: Exception) {
+                EngineConfig(runCatching { JSONObject(legacy ?: "{}") }.getOrElse { JSONObject() })
+            }
         }
 
+        @Synchronized
         fun save(context: Context, j: JSONObject) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, j.toString()).apply()
+            val vault = AccountRepository(context)
+            val target = file(context)
+            if (vault.readEncrypted(target) != j.toString()) vault.saveEncrypted(target, j.toString())
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.contains(KEY)) check(prefs.edit().remove(KEY).commit())
         }
 
         fun fromMap(map: Map<*, *>): JSONObject = JSONObject(map.mapKeys { it.key.toString() }.mapValues { wrap(it.value) })

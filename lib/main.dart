@@ -15,6 +15,7 @@ import 'core/settings.dart';
 import 'desktop/call_links.dart';
 import 'desktop/desktop_shell.dart';
 import 'desktop/engine.dart';
+import 'desktop/engine_config.dart' show EngineConfig;
 import 'desktop/platform.dart';
 import 'sip/sip_service.dart';
 
@@ -37,9 +38,9 @@ Future<void> main(List<String> args) async {
     db = await LocalDb.open();
     await DesktopShell.instance.init(settings: settings, db: db, minimized: launch.minimized);
     DesktopEngine.appVersion = _version;
-    await DesktopEngine.instance.start(db);
+    await DesktopEngine.instance.start(db, initialConfig: EngineConfig(await SipService.engineSettings(settings)));
   }
-  final store = await AccountStore.load();
+  final store = await AccountStore.load(requireNative: true);
   if (!isDesktop) db = await LocalDb.open();
   final contacts = ContactsService();
   final sip = SipService(store: store, settings: settings, db: db)

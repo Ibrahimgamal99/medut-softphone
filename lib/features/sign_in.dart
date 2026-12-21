@@ -11,10 +11,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/accounts.dart';
+import '../core/bidi.dart';
 import '../core/language.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../desktop/platform.dart';
+import '../enterprise/enterprise.dart';
 import '../sip/probe.dart';
 import '../sip/sip_service.dart';
 import '../ui/panels.dart';
@@ -52,7 +54,7 @@ class SignInOptions extends ChangeNotifier {
   bool get canEncrypt => transport == 'auto' || transport == 'tls' || webLink;
 
   /// SRTP keys need a secure signalling path: never over plain UDP or TCP.
-  static bool encryptsOver(String transport) => transport == 'tls' || transport == 'wss' || transport == 'ws';
+  static bool encryptsOver(String transport) => transport == 'tls' || transport == 'wss';
 
   String get mediaEnc => encrypt ? enc : 'none';
 
@@ -221,8 +223,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final at = s.lastIndexOf('@');
     if (at <= 0 || at == s.length - 1) return null;
     final hp = SipAccountConfig.splitHostPort(s.substring(at + 1));
+    if (RegExp(r'[\s@:;]').hasMatch(s.substring(0, at))) return null;
     if (hp == null || hp.host.isEmpty || hp.host.contains(' ')) return null;
-    return (user: s.substring(0, at), domain: hp.host, port: hp.port);
+    return (user: dialDigits(s.substring(0, at)), domain: hp.host, port: hp.port);
   }
 
   bool get _canSubmit => _stage != _Stage.checking && _address.text.trim().isNotEmpty && _pass.text.isNotEmpty;
@@ -249,7 +252,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       authUser: o.authUser.text.trim(),
       outboundProxy: o.proxy.text.trim(),
       displayName: o.display.text.trim(),
-      mediaEnc: found ? 'dtls' : (SignInOptions.encryptsOver(transport) ? o.mediaEnc : 'none'),
+      mediaEnc: found || (transport == 'ws' && o.encrypt) ? 'dtls' : (SignInOptions.encryptsOver(transport) ? o.mediaEnc : 'none'),
       ice: ice,
       stun: ice ? (stun.isEmpty ? kDefaultStun : stun) : _base.stun,
       turn: ice ? o.turn.text.trim() : _base.turn,
@@ -265,7 +268,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       setState(() => _error = 'addressInvalid'.tr());
       return;
     }
-    if (_opts.webLink && !RegExp(r'^wss?://', caseSensitive: false).hasMatch(_opts.wsUrl.text.trim())) {
+    if (_opts.webLink && !SipAccountConfig.validWebLink(_opts.transport, _opts.wsUrl.text.trim())) {
       setState(() => _error = 'webLinkNeeded'.tr());
       unawaited(_moreOptions());
       return;
@@ -373,9 +376,14 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final c = _connected!;
     setState(() => _saving = true);
     final label = _accountName.text.trim();
-    await ref
-        .read(accountsProvider)
-        .save(c.copyWith(name: label.isEmpty ? c.domain : label));
+    final ok = await ref.read(accountsProvider).save(c.copyWith(name: label.isEmpty ? c.domain : label));
+    if (!ok) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+      }
+      return;
+    }
     // Ask once, at the moment it makes sense: calls need the mic, and
     // ringing in the background needs notifications. A computer does not ask.
     if (!isDesktop) await [Permission.microphone, Permission.notification].request();
@@ -392,7 +400,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('invalidQr'.tr())));
       return;
     }
-    final named = RegExp('transport', caseSensitive: false).hasMatch(raw) || p.serverUrl.isNotEmpty;
+    final named = SipAccountConfig.transportSpecified(raw);
     setState(() {
       _base = p;
       _address.text = p.port > 0 ? '${p.user}@${p.domain}:${p.port}' : '${p.user}@${p.domain}';
@@ -403,9 +411,30 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     // Without the password: ask for it, then sign in.
     if (p.password.isEmpty) {
       _passFocus.requestFocus();
+    } else if (!p.verifyTls || !named || !const {'tls', 'wss'}.contains(p.transport)) {
+      unawaited(_confirmImport(p, named));
     } else {
       _signIn();
     }
+  }
+
+  Future<void> _confirmImport(SipAccountConfig p, bool named) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('signIn'.tr()),
+        content: SingleChildScrollView(child: Text([
+          'confirmProvision'.tr(), p.aor, if (p.serverUrl.isNotEmpty) p.serverUrl,
+          named ? p.transport.toUpperCase() : 'connAuto'.tr(),
+          if (!p.verifyTls) 'verify_tls = false',
+        ].join('\n'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr())),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('signIn'.tr())),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _signIn();
   }
 
   Future<void> _scan() async {
@@ -415,11 +444,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   Future<void> _import() async {
-    final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
-    final path = r?.files.single.path;
-    if (path == null || !mounted) return;
-    final text = await File(path).readAsString();
-    if (mounted) _apply(text);
+    try {
+      final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json', 'txt']);
+      final path = r?.files.single.path;
+      if (path == null || !mounted) return;
+      if (await File(path).length() > 1024 * 1024) throw const FormatException();
+      final text = await File(path).readAsString();
+      if (mounted) _apply(text);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('invalidQr'.tr())));
+    }
   }
 
   Future<void> _paste() async {
@@ -585,9 +619,15 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       else ...[
         const MedutMark(),
         const SizedBox(width: 8),
-        const Text('medut', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: -0.2)),
+        Flexible(child: Text(ref.watch(enterpriseProvider).brand.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: -0.2))),
       ],
       const Spacer(),
+      IconButton(
+        tooltip: 'enterprise'.tr(),
+        icon: Icon(Icons.business_outlined, color: t.text2),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EnterpriseScreen())),
+      ),
       IconButton(
         tooltip: 'language'.tr(),
         icon: Icon(Icons.language, color: t.text2),
@@ -1212,7 +1252,7 @@ class MoreOptionsSheet extends StatelessWidget {
                 opts.encrypt,
                 opts.setEncrypt,
               ),
-              if (opts.encrypt) ...[
+              if (opts.encrypt && opts.transport != 'ws') ...[
                 PocketSegments(
                   options: const ['sdes', 'dtls'],
                   labels: const ['SDES (SRTP)', 'DTLS-SRTP'],

@@ -34,6 +34,9 @@ dependencies:
 
   easy_localization: ^3.0.7
   intl: ^0.20.2
+  shamsi_date: ^1.0.4
+  url_launcher: ^6.3.1
+  package_info_plus: ^8.1.0
 
   permission_handler: ^13.1.1
 
@@ -44,7 +47,6 @@ dependencies:
   flutter_contacts: ^2.6.4
   # Export SIP log / pcap
   share_plus: ^10.1.4
-  google_fonts: ^8.2.1
   just_audio: ^0.10.6
   audio_session: ^0.2.4
   qr_flutter: ^4.1.0
@@ -77,3 +79,27 @@ flutter:
   assets:
     - assets/translations/
     - assets/sounds/ringtones/
+  fonts:
+    - family: IBMPlexSans
+      fonts:
+        - asset: assets/fonts/IBMPlexSans.ttf
+    - family: IBMPlexSansArabic
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/IBMPlexSansArabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700
+    - family: IBMPlexMono
+      fonts:
+        - asset: assets/fonts/IBMPlexMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/IBMPlexMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexMono-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexMono-Bold.ttf
+          weight: 700

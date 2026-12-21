@@ -37,10 +37,12 @@ WebSocket) uses that one port. A web link carries its own port:
 
 **On the sign-in screen**, the form is filled in, then:
 
-- If there is a password, Medut signs in at once. If not, it asks for the
-  password first.
-- If the text contains the word `transport` anywhere, or has a `server_url`,
-  that transport is used exactly as given.
+- With a password, a verified TLS or WSS import signs in immediately.
+  Other imports ask for confirmation before automatic registration.
+  Without a password, enter it and review the settings before signing in.
+- An explicit JSON `transport` field or SIP URI parameter selects the transport.
+  A WebSocket URL selects its own scheme if transport is omitted.
+  SDES requires TLS or WSS. Use brackets around IPv6 literals with a port.
 - Otherwise the transport is *Auto*. Medut checks TLS, TCP, UDP and secure
   WebSocket at once and keeps the first one that registers.
 - For WebSocket, it tries the port in `uri` with `/ws`, `/sip-ws` and `/`. If
@@ -80,9 +82,8 @@ Things that break a JSON payload:
 - **Wrong types.** Booleans must be `true` / `false` and lists must be lists.
   A string `"true"` or `"5061"` makes the whole payload invalid.
 - **No `@` in `uri`.** Without it there is no account.
-- **WebSocket without `server_url`.** `transport: "wss"` with no
-  `server_url` stops sign-in at *Add the web link (wss://…) under More
-  options*.
+- **WebSocket without `server_url`.** The importer requires a matching
+  `ws://` or `wss://` URL with a host.
 - **WebSocket without DTLS and ICE.** A WebRTC server needs both, so write
   them in. With a fixed transport the app does not add them by itself.
 
@@ -179,8 +180,8 @@ sip:201:p%40ss@pbx.example.com:5080;transport=tcp
 
 - Percent-encode `@` and `:` in the user, and `@` in the password (`p@ss`
   becomes `p%40ss`).
-- `sips:` does not choose TLS by itself: add `;transport=tls`.
-- With no `;transport=`, the sign-in screen uses *Auto*.
+- `sips:` selects TLS automatically. An explicit insecure transport is rejected.
+- For `sip:` with no `;transport=`, the sign-in screen uses *Auto*.
 - The account is named after the host. Other parameters are ignored.
 
 ## What the app exports

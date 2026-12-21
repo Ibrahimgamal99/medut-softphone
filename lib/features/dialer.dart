@@ -198,9 +198,9 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 
     final seen = <String>{};
     final team = <_Match>[], phone = <_Match>[], recent = <_Match>[];
-    bool hit(String name, String n) => n.replaceAll(RegExp(r'\D'), '').contains(q);
+    bool hit(String name, String n) => latinDigits(n).replaceAll(RegExp(r'\D'), '').contains(q);
     void add(List<_Match> l, String name, String number, _Source src) {
-      final key = number.replaceAll(RegExp(r'[^\d+]'), '');
+      final key = latinDigits(number).replaceAll(RegExp(r'[^\d+]'), '');
       if (key.isEmpty || l.length >= 30 || !seen.add(key)) return;
       l.add(_Match(name: name, number: number, source: src));
     }
@@ -312,7 +312,14 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
     final t = context.t;
     final sip = ref.watch(sipProvider);
     final store = ref.watch(accountsProvider);
-    final selected = (_accountId != null ? store.byId(_accountId!) : null) ?? store.shownAccount;
+    final explicit = _accountId == null ? null : store.byId(_accountId!);
+    final staleSelection = _accountId != null && explicit?.enabled != true;
+    final ruleLine = ref.watch(settingsProvider).dialRules
+        .where((rule) => _number.isNotEmpty && rule.matches(_number))
+        .map((rule) => store.byId(rule.accountId))
+        .where((a) => a?.enabled == true)
+        .firstOrNull;
+    final selected = explicit ?? ruleLine ?? store.shownAccount;
     final rt = selected == null ? null : sip.runtimes[selected.id];
     final reg = rt?.status ?? RegStatus.off;
     final match = _matchFor(_number);
@@ -321,7 +328,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
 
     // Which account calls: asked only with more than one (or none yet).
     final enabled = store.accounts.where((a) => a.enabled).length;
-    final chooseFrom = enabled != 1;
+    final chooseFrom = enabled != 1 || staleSelection;
 
     final body = Column(children: [
       // One control for you: the avatar (status and accounts). The account
@@ -390,7 +397,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
                 ? GestureDetector(onLongPress: _paste, behavior: HitTestBehavior.opaque)
                 : _MatchList(
                     matches: matches,
-                    query: _number.replaceAll(RegExp(r'\D'), ''),
+                    query: latinDigits(_number).replaceAll(RegExp(r'\D'), ''),
                     onFill: _set,
                     onCall: (m) async {
                       await placeCall(context, ref, m.number, accountId: _accountId, name: m.name);
@@ -439,7 +446,7 @@ class _DialerScreenState extends ConsumerState<DialerScreen> {
               height: _callFromHeight,
               child: Center(
                 child: _AccountPill(
-                  label: selected == null ? 'noAccountsYet'.tr() : '${selected.label} · ${selected.user}',
+                  label: staleSelection ? 'accountsOff'.tr() : selected == null ? 'noAccountsYet'.tr() : '${selected.label} · ${selected.aor}',
                   prefix: selected == null ? null : 'callFrom'.tr(),
                   dot: selected == null ? null : regColor(t, reg),
                   onTap: () => _pickAccount(selected?.id),
@@ -842,7 +849,7 @@ class _MatchList extends ConsumerWidget {
   Widget _highlight(BuildContext context, String number) {
     final t = context.t;
     final base = mono(context, size: 12);
-    final digitsOnly = number.replaceAll(RegExp(r'\D'), '');
+    final digitsOnly = latinDigits(number).replaceAll(RegExp(r'\D'), '');
     final start = digitsOnly.indexOf(query);
     if (query.isEmpty || start < 0) return Text(number, style: base, textDirection: ui.TextDirection.ltr);
     // Map digit positions back onto the formatted number.

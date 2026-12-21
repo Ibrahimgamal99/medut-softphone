@@ -111,13 +111,15 @@ class _AccountCodesState extends ConsumerState<_AccountCodes> {
     _save = Timer(const Duration(milliseconds: 600), _flush);
   }
 
-  void _flush() {
+  Future<void> _flush() async {
     final store = _store;
     final a = store.byId(widget.account.id);
     if (a == null) return;
     final codes = {for (final e in _codes.entries) e.key: e.value.text.trim()};
     if (a.pbx == _pbx && kStatusCodeKeys.every((k) => a.code(k) == codes[k])) return;
-    store.save(a.copyWith(pbx: _pbx, codes: codes));
+    if (!await store.save(a.copyWith(pbx: _pbx, codes: codes)) && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('storageError'.tr())));
+    }
   }
 
   void _preset(String pbx) {
